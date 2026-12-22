@@ -47,9 +47,14 @@ The app creates a calendar event for every issue that has a start date and keeps
 
 ## Installation
 
-1. Upload the app zip in the YouTrack Administration area under Apps
-2. Enter the Client ID and Client secret in the settings of the app, see [Configuration](#configuration)
-3. Attach the app to the projects whose issues should be synced
+1. Download the latest release from the JetBrains Marketplace
+2. Go to the YouTrack Administration area
+3. Navigate to Apps
+4. Click "Upload app zip"
+5. Select the downloaded zip file
+6. Enter the Client ID and the Client secret in the settings of the app, see [Configuration](#configuration)
+7. Attach the app to the projects whose issues should be synced, in the project settings under "Apps"
+8. Every user connects their calendar in the YouTrack profile under "Calendar Sync"
 
 ## Configuration
 
@@ -73,7 +78,7 @@ The app requests access to the list of calendars, to events and to calendars tha
 Without this, every event carries the full issue description. With a provider and an API key in the settings of the app, issue descriptions of 600 characters or more are replaced in the event by a short summary of the goal, the current state and the steps.
 
 | Setting | Meaning |
-|---|---|
+| --- | --- |
 | AI Provider | `Off`, `Anthropic` or `OpenAI` |
 | Model | Empty for the recommended model (`claude-opus-5-6` or `gpt-6.3-astra`), or the API name of another model |
 | API key | API key of the selected provider |
@@ -107,29 +112,36 @@ Disconnecting the calendar or switching the sync off stops the sync. Events that
 > [!NOTE]
 > You need to have Node.js and npm installed to install, build, and pack the app.
 
-Install the dependencies:
+You can clone this repository and build the app locally. Make sure you have Node.js and npm installed. Install the dependencies and build the app using:
 
 ```bash
 npm install
 ```
 
-Build and validate the app:
+After that, you can run the following command to build the app:
 
 ```bash
 npm run build
 ```
 
-Run the tests and the linter:
+`npm run build` type-checks the widgets, bundles them into `dist` and validates the app package. The unit tests for the events and the sync run with:
 
 ```bash
 npm test
-npm run lint
 ```
 
-Pack the app for distribution:
+If you want to pack the app for distribution, you can use:
 
 ```bash
 npm run pack
+```
+
+To upload the app to a YouTrack instance, set the host and a permanent token and run the upload:
+
+```bash
+export YOUTRACK_HOST="https://youtrack.example.com"
+export YOUTRACK_TOKEN="<token>"
+npm run upload
 ```
 
 ## Help & Support
