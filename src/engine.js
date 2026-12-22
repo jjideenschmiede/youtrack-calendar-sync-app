@@ -11,6 +11,8 @@ const STATUS_NOT_FOUND = 404;
 const STATUS_CONFLICT = 409;
 const STATUS_GONE = 410;
 const DATE_FORMAT = 'yyyy-MM-dd';
+const SUMMARY_RETRY_DELAY = 10 * 60 * 1000;
+const VISIBILITY_PROPERTIES = ['permittedGroups', 'permittedUsers'];
 
 function fieldValue(issue, name) {
   if (!name) {
@@ -74,8 +76,11 @@ function readSummary(settings, issue) {
   }
   const hash = summaries.fingerprint(settings, issue.summary, issue.description);
   const cached = common.parseJson(issue.extensionProperties.calendarSyncSummary, null);
-  if (cached && cached.hash === hash) {
+  if (cached && cached.hash === hash && cached.text) {
     return cached.text;
+  }
+  if (cached && cached.hash === hash && Date.now() - cached.failedAt < SUMMARY_RETRY_DELAY) {
+    return null;
   }
   try {
     const text = summaries.summarize(settings, issue.summary, issue.description);
@@ -83,6 +88,7 @@ function readSummary(settings, issue) {
     return text;
   } catch (e) {
     console.warn(common.LOG_PREFIX + 'summarizing ' + issue.id + ' failed: ' + i18n.errorMessage('en', e));
+    issue.extensionProperties.calendarSyncSummary = JSON.stringify({hash: hash, failedAt: Date.now()});
     return null;
   }
 }
@@ -236,13 +242,23 @@ function isChanged(issue, name) {
   }
 }
 
+function isVisibilityChanged(issue) {
+  return VISIBILITY_PROPERTIES.some((name) => {
+    try {
+      return issue.isChanged(name);
+    } catch {
+      return false;
+    }
+  });
+}
+
 function isRelevantChange(issue) {
   if (issue.becomesReported || issue.becomesResolved || issue.becomesUnresolved ||
-    issue.isChanged('summary') || issue.isChanged('description') || issue.isChanged('project')) {
+    issue.isChanged('summary') || issue.isChanged('description') || issue.isChanged('project') ||
+    isVisibilityChanged(issue)) {
     return true;
   }
-  const mapping = common.readMapping(issue.project).mapping;
-  return Object.keys(mapping).some((key) => isChanged(issue, mapping[key]));
+  return common.mappedFields(issue.project).some((name) => isChanged(issue, name));
 }
 
 exports.syncIssue = syncIssue;

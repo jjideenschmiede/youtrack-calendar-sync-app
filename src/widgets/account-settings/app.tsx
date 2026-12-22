@@ -21,7 +21,7 @@ import type {MessageKey} from '../common/i18n';
 const host = await YTApp.register();
 const isOwnProfile = !YTApp.entity || !YTApp.me || YTApp.entity.id === YTApp.me.id;
 
-const RESYNC_CHUNK = 5;
+const RESYNC_CHUNK = 1;
 
 interface Item<T extends string = string> {
   key: T;

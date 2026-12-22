@@ -2,7 +2,9 @@ const common = require('./common');
 const events = require('./events');
 
 const MIN_LENGTH = 600;
-const MAX_TOKENS = 16000;
+const MAX_INPUT = 20000;
+const MAX_OUTPUT = 4000;
+const MAX_TOKENS = 4096;
 const MAX_REASON = 300;
 const ANTHROPIC_VERSION = '2026-10-21';
 const ANTHROPIC_FALLBACK_BETA = 'server-side-fallback-2026-07-01';
@@ -78,7 +80,8 @@ function fingerprint(settings, title, description) {
 
 function summarize(settings, title, description) {
   const config = configuration(settings);
-  const ticket = '<ticket>\n# ' + title + '\n\n' + description + '\n</ticket>';
+  const content = ('# ' + title + '\n\n' + description).replace(/<\/?ticket>/gi, '').slice(0, MAX_INPUT);
+  const ticket = '<ticket>\n' + content + '\n</ticket>';
   const request = config.provider.request(config.key, config.model, ticket);
   const response = common.execute(request, (connection) => {
     if (request.bearer) {
@@ -92,7 +95,7 @@ function summarize(settings, title, description) {
     throw new Error(config.provider.name + ' answered with status ' + (response ? response.code : 'none') +
       (reason ? ' (' + reason + ')' : ''));
   }
-  const text = String(config.provider.text(common.responseBody(response)) || '').trim();
+  const text = String(config.provider.text(common.responseBody(response)) || '').trim().slice(0, MAX_OUTPUT);
   if (!text) {
     throw new Error(config.provider.name + ' returned no summary');
   }

@@ -32,13 +32,13 @@ function parseJson(value, fallback) {
 }
 
 function respond(ctx, produce) {
-  const lang = i18n.language(ctx);
+  let lang = 'en';
   try {
+    lang = i18n.language(ctx);
     ctx.response.json(produce(lang));
   } catch (e) {
-    const message = i18n.errorMessage(lang, e);
-    console.error(LOG_PREFIX + message + (e && e.stack ? '\n' + e.stack : ''));
-    ctx.response.json({error: message});
+    console.error(LOG_PREFIX + i18n.errorMessage('en', e) + (e && e.stack ? '\n' + e.stack : ''));
+    ctx.response.json({error: i18n.errorMessage(lang, e && (e.i18nKey || e.isPublic) ? e : null)});
   }
 }
 
@@ -173,6 +173,10 @@ function accessToken(settings, user, provider, force) {
   if (!credentials || !credentials.refreshToken) {
     i18n.fail('notConnected');
   }
+  const account = parseJson(user.extensionProperties.calendarSyncAccount, null);
+  if (account && account.needsReconnect === true) {
+    i18n.fail('authorizationExpired', {provider: provider.name});
+  }
   if (!force && credentials.accessToken && credentials.expiresAt - REFRESH_MARGIN > Date.now()) {
     return credentials.accessToken;
   }
@@ -242,12 +246,15 @@ function connect(settings, user, provider, grant) {
   }
   const previous = readAccount(user);
   const previousCredentials = user.extensionProperties.calendarSyncCredentials || null;
+  const previousAccount = user.extensionProperties.calendarSyncAccount || null;
   user.extensionProperties.calendarSyncCredentials = JSON.stringify(provider.oauth.parseToken(responseBody(response), null));
+  markReconnect(user, false);
   let calendars;
   try {
     calendars = listCalendars(settings, user, provider);
   } catch (e) {
     user.extensionProperties.calendarSyncCredentials = previousCredentials;
+    user.extensionProperties.calendarSyncAccount = previousAccount;
     throw e;
   }
   const name = provider.accountName(calendars);
@@ -387,6 +394,12 @@ function readMapping(project) {
   return {fields: fields, mapping: mapping, detected: detected, saved: saved, types: types};
 }
 
+function mappedFields(project) {
+  const stored = parseJson(project.extensionProperties.calendarSyncMapping, null);
+  const mapping = stored && stored.saved === true ? stored : readMapping(project).mapping;
+  return MAPPING_KEYS.map((key) => mapping[key]).filter((name) => typeof name === 'string' && !!name);
+}
+
 function saveMapping(project, body) {
   const fields = projectFields(project);
   const mapping = {saved: true};
@@ -428,5 +441,6 @@ exports.createCalendar = createCalendar;
 exports.fieldType = fieldType;
 exports.detectMapping = detectMapping;
 exports.readMapping = readMapping;
+exports.mappedFields = mappedFields;
 exports.saveMapping = saveMapping;
 exports.markProject = markProject;

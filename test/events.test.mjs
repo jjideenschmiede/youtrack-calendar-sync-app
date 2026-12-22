@@ -119,3 +119,12 @@ test('changes the fingerprint when the description changes', () => {
   assert.notEqual(events.fingerprint('a', first), events.fingerprint('a', second));
   assert.ok(events.fingerprint('a', first).length < 24);
 });
+
+test('links only to web and mail addresses', () => {
+  const html = events.describe('[Draft](https://example.com/draft?a=1&b=2) [Mail](mailto:team@example.com) [Run](javascript:alert(1)) [File](data:text/html,x)');
+  assert.ok(html.includes('<a href="https://example.com/draft?a=1&amp;b=2">Draft</a>'));
+  assert.ok(html.includes('<a href="mailto:team@example.com">Mail</a>'));
+  assert.ok(!html.includes('javascript:'));
+  assert.ok(!html.includes('data:'));
+  assert.ok(html.includes('Run'));
+});

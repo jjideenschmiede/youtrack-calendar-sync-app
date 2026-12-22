@@ -83,7 +83,7 @@ Without this, every event carries the full issue description. With a provider an
 | Model | Empty for the recommended model (`claude-opus-5-6` or `gpt-6.3-astra`), or the API name of another model |
 | API key | API key of the selected provider |
 
-The title and description of an issue are sent to the selected provider, and the usage is billed to the account of the API key. A summary is requested only when the title or the description changes. If the provider cannot be reached, the event keeps the full description.
+The title and the first 20,000 characters of the description of an issue are sent to the selected provider, and the usage is billed to the account of the API key. A summary is requested only when the title or the description changes. If the provider cannot be reached, the event keeps the full description and the app asks again after ten minutes at the earliest.
 
 ### Fields (project administrators)
 
@@ -101,6 +101,8 @@ The app detects the fields automatically and uses the detected fields until the 
 ### Calendar (users)
 
 Each user connects their calendar in the YouTrack profile under "Calendar Sync", selects the target calendar and switches the sync on. Events are only created for issues that are assigned to the user and visible to them.
+
+The app stores the authorization for the calendar with the user in YouTrack, so it is part of the database and its backups. It is never sent to the browser or written to the logs. Disconnecting the calendar revokes the authorization at the provider and deletes it in YouTrack.
 
 Disconnecting the calendar or switching the sync off stops the sync. Events that were already created stay in the calendar. If you use a separate calendar for YouTrack, you can remove them all at once by deleting that calendar.
 

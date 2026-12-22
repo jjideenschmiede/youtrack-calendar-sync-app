@@ -7,6 +7,7 @@ const HEX = 16;
 const DATE_LENGTH = 10;
 const DESCRIPTION_LIMIT = 7500;
 const ELLIPSIS = '\u2026';
+const SAFE_LINK = /^(https?:\/\/|mailto:)/i;
 const OPEN_TASK = '\u23F3 ';
 const DONE_TASK = '\u2705 ';
 const BULLET = '\u2022 ';
@@ -40,7 +41,7 @@ function escapeHtml(text) {
 function inline(text) {
   return escapeHtml(text.replace(/<[^>]+>/g, ''))
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, '<a href="$2">$1</a>')
+    .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (match, label, url) => (SAFE_LINK.test(url) ? '<a href="' + url + '">' + label + '</a>' : label))
     .replace(/(\*\*|__)(.+?)\1/g, '<b>$2</b>')
     .replace(/~~(.+?)~~/g, '$1')
     .replace(/(^|[\s(])[*_]([^*_\s][^*_]*)[*_](?=[\s).,;:!?]|$)/g, '$1<i>$2</i>')

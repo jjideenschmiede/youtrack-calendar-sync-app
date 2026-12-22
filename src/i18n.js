@@ -90,7 +90,9 @@ function fail(key, params) {
 }
 
 function failRaw(message) {
-  throw new Error(message);
+  const error = new Error(message);
+  error.isPublic = true;
+  throw error;
 }
 
 function errorMessage(lang, error) {
