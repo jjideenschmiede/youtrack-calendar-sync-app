@@ -31,7 +31,7 @@
     "aiModel": {
       "type": "string",
       "title": "Model",
-      "description": "Optional. Leave empty to use the recommended model of the provider, or enter the API name of another model.",
+      "description": "Optional. Leave empty to use the recommended model of the provider, or enter the API name of another model, for example a smaller one that is faster and cheaper. A model name of the other provider is ignored.",
       "x-scope": "GLOBAL"
     },
     "aiApiKey": {
@@ -39,6 +39,23 @@
       "format": "secret",
       "title": "API key",
       "description": "The API key of the selected provider.",
+      "x-scope": "GLOBAL"
+    },
+    "aiSummaryLength": {
+      "type": "string",
+      "title": "Summary length",
+      "description": "Optional. \"Short\" allows about 400 characters, \"Medium\" about 900 and \"Detailed\" about 1,800. Without a selection, \"Medium\" is used.",
+      "enum": [
+        "Short",
+        "Medium",
+        "Detailed"
+      ],
+      "x-scope": "GLOBAL"
+    },
+    "aiInstructions": {
+      "type": "string",
+      "title": "Additional instructions",
+      "description": "Optional. Up to 1,000 characters that are added to the instructions for the summary, for example \"List only the open steps\" or \"Always answer in German\". Changing the length or these instructions requests every summary again at the next sync of its issue.",
       "x-scope": "GLOBAL"
     }
   }

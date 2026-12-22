@@ -389,3 +389,26 @@ test('renews a token that would expire during a long run', () => {
   assert.equal(requests.length, 1);
   assert.equal(JSON.parse(jane.extensionProperties.calendarSyncCredentials).accessToken, 'new');
 });
+
+test('applies the length and instructions of the administrator to the summary', () => {
+  const jane = user('jane');
+  const target = issue({Start: START, Estimation: period(90), Assignee: jane});
+  target.description = LONG;
+  const settings = {...SETTINGS, aiProvider: 'OpenAI', aiModel: 'claude-opus-5-6', aiApiKey: 'key'};
+  const answer = {code: 200, body: {status: 'completed', output: [{type: 'message', content: [{type: 'output_text', text: 'Short'}]}]}};
+  responses.push(answer);
+  engine().syncIssue(settings, target, null);
+  let prompt = JSON.parse(requests[0].payload);
+  assert.equal(prompt.model, 'gpt-6.3-astra');
+  assert.ok(prompt.instructions.includes('at most 900 characters'));
+  assert.ok(!prompt.instructions.includes('administrator'));
+
+  requests = [];
+  responses.push(answer);
+  engine().syncIssue({...settings, aiSummaryLength: 'Short', aiInstructions: ' List only the open steps. ' + 'x'.repeat(2000)}, target, null);
+  prompt = JSON.parse(requests[0].payload);
+  assert.equal(requests[0].url, 'https://api.openai.com/v1/responses');
+  assert.ok(prompt.instructions.includes('at most 400 characters'));
+  assert.ok(prompt.instructions.includes('precedence over the format above: List only the open steps.'));
+  assert.ok(prompt.instructions.length < 2000);
+});
