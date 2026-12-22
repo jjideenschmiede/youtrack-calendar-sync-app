@@ -5,7 +5,7 @@ const MIN_LENGTH = 600;
 const MAX_INPUT = 20000;
 const MAX_OUTPUT = 4000;
 const MAX_TOKENS = 4096;
-const MAX_REASON = 300;
+const MAX_REASON = 60;
 const MAX_EXTRA = 1000;
 const DEFAULT_LENGTH = 'medium';
 const LENGTHS = {short: 400, medium: 900, detailed: 1800};
@@ -110,7 +110,7 @@ function summarize(settings, title, description) {
   });
   if (!response || !response.isSuccess) {
     const error = common.responseBody(response).error || {};
-    const reason = [error.code || error.type, String(error.message || '').slice(0, MAX_REASON)].filter(Boolean).join(': ');
+    const reason = String(error.code || error.type || '').replace(/[^\w.-]/g, '').slice(0, MAX_REASON);
     throw new Error(config.provider.name + ' answered with status ' + (response ? response.code : 'none') +
       (reason ? ' (' + reason + ')' : ''));
   }

@@ -85,7 +85,7 @@ Without this, every event carries the full issue description. With a provider an
 | Summary length | `Short` (about 400 characters), `Medium` (about 900, the default) or `Detailed` (about 1,800) |
 | Additional instructions | Up to 1,000 characters added to the instructions for the summary, for example "List only the open steps" |
 
-The title and the first 20,000 characters of the description of an issue are sent to the selected provider, and the usage is billed to the account of the API key. A summary is requested only when the title or the description changes, or after the provider, the model, the length or the additional instructions were changed. If the provider cannot be reached, the event keeps the full description and the app asks again after ten minutes at the earliest. Per issue, at most 20 summaries are requested per day; further changes on that day show the full description.
+The title and the first 20,000 characters of the description of an issue are sent to the selected provider, and the usage is billed to the account of the API key. A summary is requested only when the title or the description changes, or after the provider, the model, the length or the additional instructions were changed. If the provider cannot be reached, the event keeps the full description, the log of the app names the status and error code of the provider and the app asks again after ten minutes at the earliest. Per issue, at most 20 summaries are requested per day; further changes on that day show the full description.
 
 ### Fields (project administrators)
 

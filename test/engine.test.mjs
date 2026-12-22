@@ -412,3 +412,37 @@ test('applies the length and instructions of the administrator to the summary', 
   assert.ok(prompt.instructions.includes('precedence over the format above: List only the open steps.'));
   assert.ok(prompt.instructions.length < 2000);
 });
+
+test('reports when the provider does not confirm the revocation', () => {
+  const common = load('common', {'@jetbrains/youtrack-scripting-api/http': {Connection}, console: quiet});
+  const confirmed = user('jane');
+  assert.equal(common.disconnect(SETTINGS, confirmed), null);
+  assert.equal(confirmed.extensionProperties.calendarSyncCredentials, null);
+
+  const expired = user('jane');
+  responses.push({code: 400, body: {error: 'invalid_token'}});
+  assert.equal(common.disconnect(SETTINGS, expired), null);
+
+  const unconfirmed = user('jane');
+  responses.push({code: 503, body: {}});
+  assert.equal(common.disconnect(SETTINGS, unconfirmed), 'Google Calendar');
+  assert.equal(unconfirmed.extensionProperties.calendarSyncCredentials, null);
+  assert.equal(unconfirmed.extensionProperties.calendarSyncAccount, null);
+});
+
+test('logs only the error code of the AI provider', () => {
+  const warnings = [];
+  const jane = user('jane');
+  const target = issue({Start: START, Estimation: period(90), Assignee: jane});
+  target.description = LONG;
+  responses.push({code: 400, body: {error: {code: 'model_not_found', message: 'The ticket said: SECRET-TEXT'}}});
+  load('engine', {
+    '@jetbrains/youtrack-scripting-api/http': {Connection},
+    '@jetbrains/youtrack-scripting-api/entities': {User: {findByLogin: (login) => users[login]}},
+    '@jetbrains/youtrack-scripting-api/date-time': {},
+    console: {...quiet, warn: (message) => warnings.push(message)}
+  }).syncIssue({...SETTINGS, aiProvider: 'OpenAI', aiApiKey: 'key'}, target, null);
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes('status 400 (model_not_found)'));
+  assert.ok(!warnings[0].includes('SECRET-TEXT'));
+});

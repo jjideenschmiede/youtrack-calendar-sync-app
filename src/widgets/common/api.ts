@@ -39,18 +39,21 @@ async function projectIssues(host: HostAPI, projectId: string): Promise<string[]
   }
 }
 
-async function attachedProjectIssues(host: HostAPI): Promise<string[]> {
-  let projects: {id: string; archived?: boolean}[];
+type ProjectEntry = {id: string; shortName?: string; archived?: boolean};
+
+async function attachedProjectIssues(host: HostAPI, known: string[], limit: number): Promise<string[]> {
+  let projects: ProjectEntry[];
   try {
-    projects = await host.fetchYouTrack<{id: string; archived?: boolean}[]>('admin/projects', {
-      query: {fields: 'id,archived', $top: String(MAX_PROJECTS)}
+    projects = await host.fetchYouTrack<ProjectEntry[]>('admin/projects', {
+      query: {fields: 'id,shortName,archived', $top: String(MAX_PROJECTS)}
     });
   } catch {
     return [];
   }
-  const active = (Array.isArray(projects) ? projects : []).filter(project => project.id && !project.archived);
+  const active = (Array.isArray(projects) ? projects : [])
+    .filter(project => project.id && !project.archived && known.indexOf(project.shortName ?? '') === -1);
   let issues: string[] = [];
-  for (let index = 0; index < active.length; index += PROJECT_BATCH) {
+  for (let index = 0; index < active.length && issues.length < limit; index += PROJECT_BATCH) {
     const batch = await Promise.all(active.slice(index, index + PROJECT_BATCH).map(project => projectIssues(host, project.id)));
     issues = issues.concat(...batch);
   }
@@ -69,10 +72,10 @@ export function createApi(host: HostAPI) {
     createCalendar: (name: string) => post<{calendar: CalendarInfo}>(host, 'account/calendars/create', {name}),
     savePreferences: (preferences: Preferences) => post<AccountStatus>(host, 'account/preferences', preferences),
     planResync: async () => {
-      const [known, discovered] = await Promise.all([
-        post<{issues: string[]}>(host, 'account/resync/plan'),
-        attachedProjectIssues(host)
-      ]);
+      const known = await post<{issues: string[]; projects?: string[]}>(host, 'account/resync/plan');
+      const discovered = known.issues.length < MAX_ISSUES
+        ? await attachedProjectIssues(host, known.projects ?? [], MAX_ISSUES - known.issues.length)
+        : [];
       return {issues: Array.from(new Set(known.issues.concat(discovered))).slice(0, MAX_ISSUES)};
     },
     runResync: (issues: string[]) => post<SyncResult>(host, 'account/resync/run', {issues}),

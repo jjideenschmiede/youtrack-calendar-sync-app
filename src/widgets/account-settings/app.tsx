@@ -512,7 +512,7 @@ const AppComponent: React.FunctionComponent = () => {
   const handleDisconnected = useCallback((next: AccountStatus) => {
     setCalendars(null);
     setStatus(next);
-    host.alert(t('disconnected'));
+    host.alert(next.revocationUnconfirmed ? t('disconnectedUnconfirmed', {provider: next.revocationUnconfirmed}) : t('disconnected'));
   }, []);
 
   const provider = status?.providers.find(candidate => candidate.id === status.account?.provider) ?? null;

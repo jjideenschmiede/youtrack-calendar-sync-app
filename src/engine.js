@@ -127,9 +127,11 @@ function wantedEvent(issue, user, project, preferences, summary) {
     endDate: localDate(end, project.types[project.mapping.end], user),
     estimateMinutes: periodMinutes(fieldValue(issue, project.mapping.estimation))
   };
-  const event = events.build(input, preferences);
-  const text = event ? summary() : null;
-  return text ? events.build(Object.assign(input, {description: text}), preferences) : event;
+  if (!events.isWanted(input, preferences)) {
+    return null;
+  }
+  const text = summary();
+  return events.build(text ? Object.assign(input, {description: text}) : input, preferences);
 }
 
 function deleteEvent(settings, user, entry) {

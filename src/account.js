@@ -23,11 +23,12 @@ function connectedProvider(ctx) {
 }
 
 function plannedIssues(user) {
-  let ids = [];
+  const plan = {issues: [], projects: []};
   entities.Project.findByExtensionProperties({calendarSyncActive: true}).forEach((project) => {
-    ids = ids.concat(planning.projectIssues(project, user, planning.MAX_PLANNED_ISSUES - ids.length));
+    plan.projects.push(project.key);
+    plan.issues = plan.issues.concat(planning.projectIssues(project, user, planning.MAX_PLANNED_ISSUES - plan.issues.length));
   });
-  return ids;
+  return plan;
 }
 
 function findIssue(id, user) {
@@ -98,8 +99,8 @@ exports.httpHandler = {
       path: 'disconnect',
       handle: (ctx) => {
         common.respond(ctx, (lang) => {
-          common.disconnect(ctx.settings, common.requireUser(ctx.currentUser));
-          return statusResult(ctx, lang, null);
+          const unconfirmed = common.disconnect(ctx.settings, common.requireUser(ctx.currentUser));
+          return Object.assign(statusResult(ctx, lang, null), unconfirmed ? {revocationUnconfirmed: unconfirmed} : {});
         });
       }
     },
@@ -141,7 +142,7 @@ exports.httpHandler = {
       handle: (ctx) => {
         common.respond(ctx, () => {
           common.prepareLongRun(ctx.settings, ctx.currentUser, connectedProvider(ctx));
-          return {issues: plannedIssues(ctx.currentUser)};
+          return plannedIssues(ctx.currentUser);
         });
       }
     },

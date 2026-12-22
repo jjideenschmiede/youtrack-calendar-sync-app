@@ -5,6 +5,8 @@ const i18n = require('./i18n');
 const LOG_PREFIX = 'calendar-sync: ';
 const OAUTH_CALLBACK_PATTERN = /^https?:\/\/[^\s?#]+\/api\/appResources\/[^\s?#/]+\/widgets\/oauth-callback\/index\.html$/;
 const REFRESH_MARGIN = 60 * 1000;
+const STATUS_OK = 200;
+const STATUS_BAD_REQUEST = 400;
 const LONG_RUN_MARGIN = 20 * 60 * 1000;
 const REFRESH_REJECTED = [400, 401];
 const STATUS_UNAUTHORIZED = 401;
@@ -274,16 +276,24 @@ function connect(settings, user, provider, grant) {
 function disconnect(settings, user) {
   const connection = readAccount(user);
   const credentials = readCredentials(user);
+  let unconfirmed = null;
   if (connection && credentials && credentials.refreshToken && connection.provider.oauth.revokeRequest) {
+    let code = null;
     try {
-      execute(connection.provider.oauth.revokeRequest(credentials), () => undefined);
+      const response = execute(connection.provider.oauth.revokeRequest(credentials), () => undefined);
+      code = response ? response.code : null;
     } catch (e) {
       console.warn(LOG_PREFIX + 'revoking the authorization failed: ' + (e && e.message));
+    }
+    if (code !== STATUS_OK && code !== STATUS_BAD_REQUEST) {
+      console.warn(LOG_PREFIX + 'the provider did not confirm the revocation, status ' + (code || 'none'));
+      unconfirmed = connection.provider.name;
     }
   }
   user.extensionProperties.calendarSyncAccount = null;
   user.extensionProperties.calendarSyncCredentials = null;
   user.extensionProperties.calendarSyncPreferences = null;
+  return unconfirmed;
 }
 
 function savePreferences(settings, user, body) {

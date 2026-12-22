@@ -139,14 +139,20 @@ function describe(markdown) {
   if (html.length <= DESCRIPTION_LIMIT) {
     return html;
   }
-  let count = parts.length;
-  let shortened = html;
-  while (count > 1 && shortened.length > DESCRIPTION_LIMIT) {
-    count--;
-    while (count > 1 && parts[count - 1].type !== 'text') {
-      count--;
+  const cuts = parts.map((part, index) => index + 1)
+    .filter((count) => count < parts.length && (count === 1 || parts[count - 1].type === 'text'));
+  let shortened = cuts.length > 0 ? render(parts.slice(0, cuts[0])) : html;
+  let low = 1;
+  let high = cuts.length - 1;
+  while (low <= high && shortened.length <= DESCRIPTION_LIMIT) {
+    const middle = Math.floor((low + high) / 2);
+    const candidate = render(parts.slice(0, cuts[middle]));
+    if (candidate.length <= DESCRIPTION_LIMIT) {
+      shortened = candidate;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
     }
-    shortened = render(parts.slice(0, count));
   }
   if (shortened.length > DESCRIPTION_LIMIT) {
     const plain = shortened.replace(/<br>/g, ' ').replace(/<[^>]+>/g, '').slice(0, DESCRIPTION_LIMIT);
@@ -155,8 +161,12 @@ function describe(markdown) {
   return shortened + '<br><br>' + ELLIPSIS;
 }
 
+function isWanted(input, preferences) {
+  return !!input.startDate && !(input.resolved && preferences.resolved === 'remove');
+}
+
 function build(input, preferences) {
-  if (!input.startDate || (input.resolved && preferences.resolved === 'remove')) {
+  if (!isWanted(input, preferences)) {
     return null;
   }
   const done = input.resolved && preferences.resolved === 'mark';
@@ -212,6 +222,7 @@ function freshEventId(issueId, login) {
 
 exports.utcDate = utcDate;
 exports.describe = describe;
+exports.isWanted = isWanted;
 exports.build = build;
 exports.hash = hash;
 exports.fingerprint = fingerprint;

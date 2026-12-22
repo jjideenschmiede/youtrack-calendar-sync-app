@@ -40,6 +40,7 @@ export interface AccountStatus {
   account: Account | null;
   preferences: Preferences;
   calendars?: CalendarInfo[];
+  revocationUnconfirmed?: string;
 }
 
 export interface OAuthAuthorization {
