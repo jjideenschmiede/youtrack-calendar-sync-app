@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.app.json && vite build && youtrack-app app validate",
     "lint": "eslint --report-unused-disable-directives --max-warnings 0",
-    "test": "node --test test/",
+    "test": "node --test test/*.test.mjs",
     "pack": "rm -rf youtrack-calendar-sync-app.zip && cd dist/ && bestzip ../youtrack-calendar-sync-app.zip *",
     "upload": "youtrack-app app upload"
   },
