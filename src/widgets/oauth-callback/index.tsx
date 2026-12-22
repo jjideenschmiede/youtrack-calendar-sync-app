@@ -10,14 +10,6 @@ import {App} from './app';
 import type {CallbackState} from './app';
 import './app.css';
 
-function isOpenedByYouTrack(): boolean {
-  try {
-    return !!window.opener && window.opener.top.location.origin === window.location.origin;
-  } catch {
-    return false;
-  }
-}
-
 function readState(): CallbackState {
   const params = new URLSearchParams(window.location.search);
   const code = params.get('code');
@@ -25,7 +17,7 @@ function readState(): CallbackState {
   const message = {source: OAUTH_MESSAGE_SOURCE, code, state: params.get('state'), error};
   let delivered = false;
   try {
-    if (isOpenedByYouTrack()) {
+    if (window.opener) {
       window.opener.postMessage(message, '*');
       delivered = true;
     }
