@@ -12,6 +12,7 @@ const STATUS_CONFLICT = 409;
 const STATUS_GONE = 410;
 const DATE_FORMAT = 'yyyy-MM-dd';
 const SUMMARY_RETRY_DELAY = 10 * 60 * 1000;
+const MAX_SUMMARIES_PER_DAY = 20;
 const VISIBILITY_PROPERTIES = ['permittedGroups', 'permittedUsers'];
 
 function fieldValue(issue, name) {
@@ -82,13 +83,19 @@ function readSummary(settings, issue) {
   if (cached && cached.hash === hash && Date.now() - cached.failedAt < SUMMARY_RETRY_DELAY) {
     return null;
   }
+  const day = events.utcDate(Date.now());
+  const count = cached && cached.day === day ? Number(cached.count) || 0 : 0;
+  if (count >= MAX_SUMMARIES_PER_DAY) {
+    return null;
+  }
+  const usage = {hash: hash, day: day, count: count + 1};
   try {
     const text = summaries.summarize(settings, issue.summary, issue.description);
-    issue.extensionProperties.calendarSyncSummary = JSON.stringify({hash: hash, text: text});
+    issue.extensionProperties.calendarSyncSummary = JSON.stringify(Object.assign(usage, {text: text}));
     return text;
   } catch (e) {
     console.warn(common.LOG_PREFIX + 'summarizing ' + issue.id + ' failed: ' + i18n.errorMessage('en', e));
-    issue.extensionProperties.calendarSyncSummary = JSON.stringify({hash: hash, failedAt: Date.now()});
+    issue.extensionProperties.calendarSyncSummary = JSON.stringify(Object.assign(usage, {failedAt: Date.now()}));
     return null;
   }
 }

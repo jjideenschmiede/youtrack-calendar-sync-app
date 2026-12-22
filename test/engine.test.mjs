@@ -341,3 +341,18 @@ test('treats mapped fields and visibility as relevant changes', () => {
   saved.fields.isChanged = (name) => name === 'Due';
   assert.equal(engine().isRelevantChange(saved), true);
 });
+
+test('requests a limited number of summaries per issue and day', () => {
+  const jane = user('jane');
+  const target = issue({Start: START, Estimation: period(90), Assignee: jane});
+  const settings = {...SETTINGS, aiProvider: 'Anthropic', aiApiKey: 'key'};
+  const calls = () => requests.filter((request) => request.url.startsWith('https://api.anthropic.com')).length;
+  for (let round = 0; round < 25; round++) {
+    target.description = LONG + round;
+    responses.push({code: 200, body: {stop_reason: 'end_turn', content: [{type: 'text', text: 'Summary ' + round}]}});
+    engine().syncIssue(settings, target, null);
+    responses = [];
+  }
+  assert.equal(calls(), 20);
+  assert.ok(JSON.parse(requests[requests.length - 1].payload).description.startsWith('<b>Goal</b>'));
+});
