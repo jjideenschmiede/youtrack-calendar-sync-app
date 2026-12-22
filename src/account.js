@@ -50,6 +50,7 @@ function runSync(ctx, ids) {
     if (!issue) {
       return;
     }
+    common.markProject(issue.project);
     const outcome = engine.syncIssue(ctx.settings, issue, user.login);
     result.synced += outcome.synced;
     result.failed += outcome.failed;

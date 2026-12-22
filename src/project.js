@@ -13,7 +13,6 @@ function config(ctx) {
 
 function plan(ctx) {
   const user = common.requireUser(ctx.currentUser);
-  common.markProject(ctx.project);
   return {issues: planning.projectIssues(ctx.project, user, planning.MAX_PLANNED_ISSUES)};
 }
 
