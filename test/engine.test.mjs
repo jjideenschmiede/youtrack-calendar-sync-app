@@ -356,3 +356,22 @@ test('requests a limited number of summaries per issue and day', () => {
   assert.equal(calls(), 20);
   assert.ok(JSON.parse(requests[requests.length - 1].payload).description.startsWith('<b>Goal</b>'));
 });
+
+test('plans the issues of a project for the current user', () => {
+  const found = [];
+  const planning = load('planning', {
+    '@jetbrains/youtrack-scripting-api/http': {Connection},
+    '@jetbrains/youtrack-scripting-api/search': {
+      search: (project, query, user) => {
+        found.push({key: project.key, query, login: user.login});
+        return [{id: 'DEMO-1'}, {id: 'DEMO-2'}, {id: 'DEMO-3'}];
+      }
+    },
+    console: quiet
+  });
+  const project = issue({}).project;
+  assert.deepEqual(planning.projectIssues(project, {login: 'jane'}, 2), ['DEMO-1', 'DEMO-2']);
+  assert.deepEqual(found, [{key: 'DEMO', query: 'Assignee: {jane} #Unresolved has: {Start}', login: 'jane'}]);
+  assert.deepEqual(planning.projectIssues({...project, isArchived: true}, {login: 'jane'}, 2), []);
+  assert.deepEqual(planning.projectIssues({...project, fields: []}, {login: 'jane'}, 2), []);
+});

@@ -1,4 +1,5 @@
 const common = require('./common');
+const planning = require('./planning');
 
 function config(ctx) {
   const project = common.readMapping(ctx.project);
@@ -10,8 +11,22 @@ function config(ctx) {
   };
 }
 
+function plan(ctx) {
+  const user = common.requireUser(ctx.currentUser);
+  common.markProject(ctx.project);
+  return {issues: planning.projectIssues(ctx.project, user, planning.MAX_PLANNED_ISSUES)};
+}
+
 exports.httpHandler = {
   endpoints: [
+    {
+      scope: 'project',
+      method: 'GET',
+      path: 'plan',
+      handle: (ctx) => {
+        common.respond(ctx, () => plan(ctx));
+      }
+    },
     {
       scope: 'project',
       method: 'GET',

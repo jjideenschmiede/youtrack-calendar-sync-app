@@ -1,10 +1,9 @@
 const entities = require('@jetbrains/youtrack-scripting-api/entities');
-const search = require('@jetbrains/youtrack-scripting-api/search');
 const common = require('./common');
 const engine = require('./engine');
+const planning = require('./planning');
 const i18n = require('./i18n');
 
-const MAX_PLANNED_ISSUES = 500;
 const MAX_ISSUES_PER_RUN = 10;
 
 function statusResult(ctx, lang, calendars) {
@@ -24,25 +23,9 @@ function connectedProvider(ctx) {
 }
 
 function plannedIssues(user) {
-  const ids = [];
+  let ids = [];
   entities.Project.findByExtensionProperties({calendarSyncActive: true}).forEach((project) => {
-    if (project.isArchived || ids.length >= MAX_PLANNED_ISSUES) {
-      return;
-    }
-    const mapping = common.readMapping(project).mapping;
-    if (!mapping.start || !mapping.assignee) {
-      return;
-    }
-    const query = mapping.assignee + ': {' + user.login + '} #Unresolved has: {' + mapping.start + '}';
-    try {
-      search.search(project, query, user).forEach((issue) => {
-        if (ids.length < MAX_PLANNED_ISSUES) {
-          ids.push(issue.id);
-        }
-      });
-    } catch (e) {
-      console.warn(common.LOG_PREFIX + 'searching ' + project.key + ' failed: ' + (e && e.message));
-    }
+    ids = ids.concat(planning.projectIssues(project, user, planning.MAX_PLANNED_ISSUES - ids.length));
   });
   return ids;
 }
