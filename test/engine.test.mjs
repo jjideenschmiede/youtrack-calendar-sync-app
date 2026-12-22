@@ -375,3 +375,17 @@ test('plans the issues of a project for the current user', () => {
   assert.deepEqual(planning.projectIssues({...project, isArchived: true}, {login: 'jane'}, 2), []);
   assert.deepEqual(planning.projectIssues({...project, fields: []}, {login: 'jane'}, 2), []);
 });
+
+test('renews a token that would expire during a long run', () => {
+  const jane = user('jane');
+  const common = load('common', {'@jetbrains/youtrack-scripting-api/http': {Connection}, console: quiet});
+  const provider = common.readAccount(jane).provider;
+  common.prepareLongRun(SETTINGS, jane, provider);
+  assert.equal(requests.length, 0);
+
+  jane.extensionProperties.calendarSyncCredentials = JSON.stringify({accessToken: 'old', refreshToken: 'refresh-jane', expiresAt: Date.now() + 5 * 60000});
+  responses.push({code: 200, body: {access_token: 'new', expires_in: 3600}});
+  common.prepareLongRun(SETTINGS, jane, provider);
+  assert.equal(requests.length, 1);
+  assert.equal(JSON.parse(jane.extensionProperties.calendarSyncCredentials).accessToken, 'new');
+});

@@ -139,7 +139,7 @@ exports.httpHandler = {
       path: 'resync/plan',
       handle: (ctx) => {
         common.respond(ctx, () => {
-          connectedProvider(ctx);
+          common.prepareLongRun(ctx.settings, ctx.currentUser, connectedProvider(ctx));
           return {issues: plannedIssues(ctx.currentUser)};
         });
       }

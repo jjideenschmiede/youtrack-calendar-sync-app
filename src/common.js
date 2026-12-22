@@ -5,6 +5,7 @@ const i18n = require('./i18n');
 const LOG_PREFIX = 'calendar-sync: ';
 const OAUTH_CALLBACK_PATTERN = /^https?:\/\/[^\s?#]+\/api\/appResources\/[^\s?#/]+\/widgets\/oauth-callback\/index\.html$/;
 const REFRESH_MARGIN = 60 * 1000;
+const LONG_RUN_MARGIN = 20 * 60 * 1000;
 const REFRESH_REJECTED = [400, 401];
 const STATUS_UNAUTHORIZED = 401;
 const MAX_CALENDAR_PAGES = 4;
@@ -168,7 +169,7 @@ function renewToken(settings, user, provider, credentials) {
   return renewed.accessToken;
 }
 
-function accessToken(settings, user, provider, force) {
+function accessToken(settings, user, provider, force, margin) {
   const credentials = readCredentials(user);
   if (!credentials || !credentials.refreshToken) {
     i18n.fail('notConnected');
@@ -177,7 +178,7 @@ function accessToken(settings, user, provider, force) {
   if (account && account.needsReconnect === true) {
     i18n.fail('authorizationExpired', {provider: provider.name});
   }
-  if (!force && credentials.accessToken && credentials.expiresAt - REFRESH_MARGIN > Date.now()) {
+  if (!force && credentials.accessToken && credentials.expiresAt - (margin || REFRESH_MARGIN) > Date.now()) {
     return credentials.accessToken;
   }
   return renewToken(settings, user, provider, credentials);
@@ -195,6 +196,10 @@ function call(settings, user, provider, request, tolerated) {
     provider.fail(response);
   }
   return {code: response.code, body: responseBody(response)};
+}
+
+function prepareLongRun(settings, user, provider) {
+  accessToken(settings, user, provider, false, LONG_RUN_MARGIN);
 }
 
 function listCalendars(settings, user, provider) {
@@ -432,6 +437,7 @@ exports.accountStatus = accountStatus;
 exports.execute = execute;
 exports.responseBody = responseBody;
 exports.call = call;
+exports.prepareLongRun = prepareLongRun;
 exports.listCalendars = listCalendars;
 exports.oauthAuthorization = oauthAuthorization;
 exports.connect = connect;

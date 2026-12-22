@@ -21,7 +21,7 @@ import type {MessageKey} from '../common/i18n';
 const host = await YTApp.register();
 const isOwnProfile = !YTApp.entity || !YTApp.me || YTApp.entity.id === YTApp.me.id;
 
-const RESYNC_CHUNK = 1;
+const RESYNC_WORKERS = 3;
 
 interface Item<T extends string = string> {
   key: T;
@@ -327,12 +327,19 @@ function useResync(api: Api) {
       const {issues} = await api.planResync();
       let synced = 0;
       let failed = 0;
-      for (let index = 0; index < issues.length; index += RESYNC_CHUNK) {
-        setProgress({done: index, total: issues.length});
-        const result = await api.runResync(issues.slice(index, index + RESYNC_CHUNK));
-        synced += result.synced;
-        failed += result.failed;
-      }
+      let next = 0;
+      let done = 0;
+      setProgress({done, total: issues.length});
+      const work = async () => {
+        while (next < issues.length) {
+          const issue = issues[next++];
+          const result = await api.runResync([issue]);
+          synced += result.synced;
+          failed += result.failed;
+          setProgress({done: ++done, total: issues.length});
+        }
+      };
+      await Promise.all(Array.from({length: Math.min(RESYNC_WORKERS, issues.length)}, work));
       if (issues.length === 0) {
         host.alert(t('syncNothing'));
       } else {
