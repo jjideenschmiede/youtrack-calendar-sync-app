@@ -1,0 +1,117 @@
+name: Bug Report
+description: Report a problem with the Calendar Sync app in YouTrack.
+title: "fix: "
+labels: ["fix"]
+assignees:
+  - gowizzard
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug! Please fill out the fields below as precisely as possible, so we can reproduce and fix the problem quickly.
+
+        > [!IMPORTANT]
+        > Please remove any confidential data such as issue summaries, event titles, calendar names, e-mail addresses, user names or URLs of your YouTrack instance from screenshots and logs.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the problem as detailed as possible.
+      placeholder: I changed the estimation of an issue that is assigned to me, but the event in my calendar still shows the old length and …
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can we reproduce the problem?
+      placeholder: |
+        1. Connect a calendar in the YouTrack profile under Calendar Sync
+        2. Set the start date and the estimation of an issue that is assigned to you to …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+  - type: input
+    id: youtrack-version
+    attributes:
+      label: YouTrack version
+      description: You can find the version and build under Help at the bottom of the YouTrack sidebar.
+      placeholder: 2026.2.19197
+    validations:
+      required: true
+  - type: dropdown
+    id: hosting
+    attributes:
+      label: YouTrack hosting
+      options:
+        - YouTrack Cloud
+        - YouTrack Server
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: Calendar Sync version
+      description: You can find the app version under Administration > Apps.
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Calendar
+      options:
+        - Google Calendar
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      multiple: true
+      options:
+        - Connecting the calendar in the profile
+        - Calendar and preferences in the profile
+        - Sync now
+        - Calendar Sync tab in the project settings
+        - Creating and updating events
+        - Removing events
+        - Time blocks and all-day events
+        - Description of the event
+        - AI summaries
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: issue
+    attributes:
+      label: Issue and event
+      description: Tell us which fields are mapped in the project settings, which values the affected issue contains and what the event in the calendar looks like.
+      placeholder: |
+        Start field: Start date (date and time), value 12 Jan 2027 09:00
+        Estimation field: Estimation, value 3h
+        Time blocks: switched on
+        Event in the calendar: all-day event on 12 Jan 2027
+  - type: input
+    id: browser
+    attributes:
+      label: Browser
+      placeholder: Chrome 140 on macOS
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Paste errors from the browser console and the app log messages that start with `calendar-sync:`. You can find the app logs under Administration > Apps > Calendar Sync > Logs.
+      render: shell
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Add screenshots or a short screen recording if they help to understand the problem.
