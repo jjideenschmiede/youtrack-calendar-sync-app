@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "title": "Settings",
+  "description": "Credentials of the OAuth client that users sign in with, and the optional AI provider that summarizes issues for the calendar. Each user connects their own calendar in their YouTrack profile afterwards.",
+  "properties": {
+    "googleClientId": {
+      "type": "string",
+      "title": "Google Client ID",
+      "description": "The \"Client ID\" of an OAuth client of the type \"Web application\" from the Google Cloud console. The redirect URI to register is shown in the YouTrack profile under \"Calendar Sync\".",
+      "x-scope": "GLOBAL"
+    },
+    "googleClientSecret": {
+      "type": "string",
+      "format": "secret",
+      "title": "Google Client secret",
+      "description": "The \"Client secret\" of the same OAuth client.",
+      "x-scope": "GLOBAL"
+    },
+    "aiProvider": {
+      "type": "string",
+      "title": "AI Provider",
+      "description": "Optional. With a provider and an API key, long issue descriptions are summarized for the calendar event. The issue title and description are sent to this provider, and its usage is billed to the account of the API key.",
+      "enum": [
+        "Off",
+        "Anthropic",
+        "OpenAI"
+      ],
+      "x-scope": "GLOBAL"
+    },
+    "aiModel": {
+      "type": "string",
+      "title": "Model",
+      "description": "Optional. Leave empty to use the recommended model of the provider, or enter the API name of another model.",
+      "x-scope": "GLOBAL"
+    },
+    "aiApiKey": {
+      "type": "string",
+      "format": "secret",
+      "title": "API key",
+      "description": "The API key of the selected provider.",
+      "x-scope": "GLOBAL"
+    }
+  }
+}

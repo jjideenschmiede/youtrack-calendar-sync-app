@@ -1,0 +1,40 @@
+{
+  "entityTypeExtensions": [
+    {
+      "entityType": "User",
+      "properties": {
+        "calendarSyncAccount": {
+          "type": "string"
+        },
+        "calendarSyncCredentials": {
+          "type": "string"
+        },
+        "calendarSyncPreferences": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "entityType": "Issue",
+      "properties": {
+        "calendarSyncEvents": {
+          "type": "string"
+        },
+        "calendarSyncSummary": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "entityType": "Project",
+      "properties": {
+        "calendarSyncMapping": {
+          "type": "string"
+        },
+        "calendarSyncActive": {
+          "type": "boolean"
+        }
+      }
+    }
+  ]
+}

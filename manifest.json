@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json.schemastore.org/youtrack-app.json",
+  "name": "calendar-sync",
+  "title": "Calendar Sync",
+  "description": "Syncs YouTrack issues to the personal calendar of their assignee: every user connects their own Google Calendar, picks the target calendar and decides whether issues appear as all-day events or as time blocks based on start time and estimation.",
+  "version": "0.1.0",
+  "vendor": {
+    "name": "J&J Ideenschmiede GmbH",
+    "url": "https://jj-ideenschmiede.de",
+    "email": "support@jj-ideenschmiede.de"
+  },
+  "icon": "icon.svg",
+  "minYouTrackVersion": "2026.2.0",
+  "widgets": [
+    {
+      "key": "account-settings",
+      "name": "Calendar Sync",
+      "indexPath": "account-settings/index.html",
+      "extensionPoint": "USER_PROFILE_SETTINGS",
+      "iconPath": "account-settings/widget-icon.svg",
+      "description": "Connection to your calendar and your personal sync preferences."
+    },
+    {
+      "key": "project-settings",
+      "name": "Calendar Sync",
+      "indexPath": "project-settings/index.html",
+      "extensionPoint": "PROJECT_SETTINGS",
+      "iconPath": "project-settings/widget-icon.svg",
+      "description": "Mapping of the issue fields that define the calendar events of this project.",
+      "permissions": [
+        "UPDATE_PROJECT"
+      ]
+    }
+  ]
+}
