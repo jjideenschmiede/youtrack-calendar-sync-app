@@ -121,6 +121,7 @@ function wantedEvent(issue, user, project, preferences, summary) {
     description: issue.description,
     url: issue.url,
     resolved: !!issue.resolved,
+    confidential: project.confidential === true,
     startTimestamp: typeof start === 'number' ? start : null,
     startHasTime: startType === 'dateTime',
     startDate: localDate(start, startType, user),

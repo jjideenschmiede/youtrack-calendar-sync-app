@@ -446,3 +446,26 @@ test('logs only the error code of the AI provider', () => {
   assert.ok(warnings[0].includes('status 400 (model_not_found)'));
   assert.ok(!warnings[0].includes('SECRET-TEXT'));
 });
+
+test('marks the events of a confidential project as private', () => {
+  const jane = user('jane');
+  const target = issue({Start: START, Estimation: period(90), Assignee: jane});
+  const common = load('common', {'@jetbrains/youtrack-scripting-api/http': {Connection}, console: quiet});
+  const mapping = {start: 'Start', estimation: 'Estimation', assignee: 'Assignee'};
+
+  engine().syncIssue(SETTINGS, target, null);
+  assert.equal(JSON.parse(requests[0].payload).visibility, 'default');
+
+  common.saveMapping(target.project, {...mapping, confidential: true});
+  assert.equal(common.readMapping(target.project).confidential, true);
+  engine().syncIssue(SETTINGS, target, null);
+  assert.equal(requests.length, 2);
+  assert.equal(JSON.parse(requests[1].payload).visibility, 'private');
+
+  engine().syncIssue(SETTINGS, target, null);
+  assert.equal(requests.length, 2);
+
+  common.saveMapping(target.project, mapping);
+  engine().syncIssue(SETTINGS, target, null);
+  assert.equal(JSON.parse(requests[2].payload).visibility, 'default');
+});

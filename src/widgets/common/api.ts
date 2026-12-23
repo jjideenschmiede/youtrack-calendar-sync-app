@@ -81,7 +81,8 @@ export function createApi(host: HostAPI) {
     runResync: (issues: string[]) => post<SyncResult>(host, 'account/resync/run', {issues}),
 
     getProjectConfig: () => request<ProjectConfig>(host, 'project/config', {scope: true}),
-    saveProjectConfig: (mapping: FieldMapping) => post<ProjectConfig>(host, 'project/config', mapping, true)
+    saveProjectConfig: (mapping: FieldMapping, confidential: boolean) =>
+      post<ProjectConfig>(host, 'project/config', {...mapping, confidential}, true)
   };
 }
 

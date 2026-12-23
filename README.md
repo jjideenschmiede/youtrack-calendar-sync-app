@@ -98,6 +98,8 @@ The project settings contain the tab "Calendar Sync" with the mapping of the fie
 | Estimation | period | Optional. Length of the time block. |
 | Assignee | user | Users who get the event in their calendar. |
 
+With "Hide the event details from others", the events of the project are marked as private: people an assignee shares their calendar with only see that the time is taken, while people who may edit that calendar still see everything. The option applies to an event the next time its issue is synced.
+
 The app detects the fields automatically and uses the detected fields until the mapping is saved. Periods are converted with 8 hours per day and 5 days per week. Estimations of more than one working day become all-day events that span the matching number of days.
 
 ### Calendar (users)

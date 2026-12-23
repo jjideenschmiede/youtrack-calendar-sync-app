@@ -176,7 +176,8 @@ function build(input, preferences) {
     title: (done ? DONE_PREFIX : '') + input.issueId + ' ' + input.summary,
     description: describe(input.description),
     location: input.url,
-    done: done
+    done: done,
+    confidential: input.confidential === true
   };
   if (input.startHasTime && preferences.timeBlocks && estimate > 0 && estimate <= WORKDAY_MINUTES) {
     return Object.assign(event, {
@@ -204,7 +205,7 @@ function fingerprint(calendarId, event) {
   return hash(JSON.stringify([
     calendarId, event.title, event.description, event.location, event.allDay, event.done,
     event.start || event.startDate, event.end || event.endDate
-  ]));
+  ].concat(event.confidential ? ['confidential'] : [])));
 }
 
 function eventId(issueId, login) {

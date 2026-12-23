@@ -81,4 +81,5 @@ export interface ProjectConfig {
   mapping: FieldMapping;
   detected: FieldMapping;
   saved: boolean;
+  confidential: boolean;
 }

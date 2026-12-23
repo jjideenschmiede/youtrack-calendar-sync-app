@@ -111,6 +111,7 @@ function googleEvent(event) {
     description: event.description,
     location: event.location,
     status: 'confirmed',
+    visibility: event.confidential ? 'private' : 'default',
     transparency: event.allDay ? 'transparent' : 'opaque',
     extendedProperties: {private: {youtrackIssue: event.issueId}},
     start: event.allDay ? {date: event.startDate} : {dateTime: event.start},

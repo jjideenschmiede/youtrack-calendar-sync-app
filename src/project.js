@@ -7,7 +7,8 @@ function config(ctx) {
     fields: project.fields,
     mapping: project.mapping,
     detected: project.detected,
-    saved: project.saved
+    saved: project.saved,
+    confidential: project.confidential
   };
 }
 

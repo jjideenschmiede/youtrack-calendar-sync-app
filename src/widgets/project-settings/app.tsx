@@ -1,6 +1,7 @@
 import React, {memo, useCallback, useEffect, useMemo, useState} from 'react';
 import Button from '@jetbrains/ring-ui-built/components/button/button';
 import Select from '@jetbrains/ring-ui-built/components/select/select';
+import Toggle from '@jetbrains/ring-ui-built/components/toggle/toggle';
 import Banner from '@jetbrains/ring-ui-built/components/banner/banner';
 import LoaderInline from '@jetbrains/ring-ui-built/components/loader-inline/loader-inline';
 import {createApi} from '../common/api';
@@ -78,12 +79,14 @@ const AppComponent: React.FunctionComponent = () => {
   const api = useMemo(() => createApi(host), []);
   const [config, setConfig] = useState<ProjectConfig | null>(null);
   const [mapping, setMapping] = useState<FieldMapping | null>(null);
+  const [confidential, setConfidential] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const apply = useCallback((next: ProjectConfig) => {
     setConfig(next);
     setMapping(next.mapping);
+    setConfidential(next.confidential);
   }, []);
 
   useEffect(() => {
@@ -99,17 +102,18 @@ const AppComponent: React.FunctionComponent = () => {
     setSaving(true);
     setError(null);
     try {
-      apply(await api.saveProjectConfig(mapping));
+      apply(await api.saveProjectConfig(mapping, confidential));
       host.alert(t('projectSaved'));
     } catch (e) {
       setError(e instanceof Error ? e.message : t('saveFailed'));
     } finally {
       setSaving(false);
     }
-  }, [api, apply, mapping]);
+  }, [api, apply, mapping, confidential]);
 
   const hasDateField = !!config && config.fields.some(field => field.type === 'date' || field.type === 'dateTime');
-  const changed = !!config && !!mapping && SLOTS.some(slot => config.mapping[slot.key] !== mapping[slot.key]);
+  const changed = !!config && !!mapping &&
+    (config.confidential !== confidential || SLOTS.some(slot => config.mapping[slot.key] !== mapping[slot.key]));
   const complete = !!mapping && !!mapping.start && !!mapping.assignee;
 
   return (
@@ -134,6 +138,11 @@ const AppComponent: React.FunctionComponent = () => {
               onChange={value => setMapping(current => (current ? {...current, [slot.key]: value} : current))}
             />
           ))}
+          <Row help={t('confidentialHelp')}>
+            <Toggle checked={confidential} disabled={saving} onChange={e => setConfidential(e.target.checked)}>
+              {t('confidential')}
+            </Toggle>
+          </Row>
           <Row>
             <div className="settings-actions settings-actions-spaced">
               <Button

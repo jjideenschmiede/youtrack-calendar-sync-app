@@ -406,7 +406,14 @@ function readMapping(project) {
   fields.forEach((field) => {
     types[field.name] = field.type;
   });
-  return {fields: fields, mapping: mapping, detected: detected, saved: saved, types: types};
+  return {
+    fields: fields,
+    mapping: mapping,
+    detected: detected,
+    saved: saved,
+    types: types,
+    confidential: saved && stored.confidential === true
+  };
 }
 
 function mappedFields(project) {
@@ -417,7 +424,7 @@ function mappedFields(project) {
 
 function saveMapping(project, body) {
   const fields = projectFields(project);
-  const mapping = {saved: true};
+  const mapping = {saved: true, confidential: !!body && body.confidential === true};
   MAPPING_KEYS.forEach((key) => {
     const name = body && typeof body[key] === 'string' && body[key].trim() ? body[key].trim() : null;
     if (name && !isValidField(fields, key, name)) {
