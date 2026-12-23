@@ -1,10 +1,10 @@
-const entities = require('@jetbrains/youtrack-scripting-api/entities');
-const common = require('./common');
-const engine = require('./engine');
+import * as entities from '@jetbrains/youtrack-scripting-api/entities';
+import * as common from './common';
+import * as engine from './engine';
 
 const DEBOUNCE = 5000;
 
-exports.rule = entities.Issue.onChange({
+export const rule = entities.Issue.onChange({
   title: 'Sync issue to the calendars of its assignees',
   guard: (ctx) => ctx.issue.isReported && engine.isRelevantChange(ctx.issue),
   action: (ctx) => {
@@ -14,7 +14,7 @@ exports.rule = entities.Issue.onChange({
   asyncFunctions: {
     syncIssue: (ctx) => {
       if (ctx.issue) {
-        engine.syncIssue(ctx.settings, ctx.issue, null);
+        engine.syncIssue(ctx.settings || {}, ctx.issue, null);
       }
     }
   },

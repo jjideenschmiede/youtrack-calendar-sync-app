@@ -16,9 +16,9 @@ const compat = new FlatCompat({
 });
 
 export default tseslint.config(
-  { files: ["**/*.{js,cjs,ts,tsx}"] },
+  { files: ["**/*.{ts,tsx}"] },
   {
-    ignores: ["**/dist", "test", "eslint.config.mjs"],
+    ignores: ["**/dist", ".build"],
   },
   ...fixupConfigRules(
     compat.extends(
@@ -55,19 +55,25 @@ export default tseslint.config(
     }
   },
   {
-    files: ["src/*.js"],
+    files: ["src/backend/*.ts", "test/*.ts", ".gitlab/ci/*.ts"],
 
     languageOptions: {
-      sourceType: "commonjs",
       globals: {
         ...globals.node,
       },
     },
 
     rules: {
-      "@typescript-eslint/no-require-imports": "off",
       "no-console": "off",
       "camelcase": "off"
+    },
+  },
+  {
+    files: ["test/*.ts"],
+
+    rules: {
+      "no-new-func": "off",
+      "no-script-url": "off"
     },
   },
 );

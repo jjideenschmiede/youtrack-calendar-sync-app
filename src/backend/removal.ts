@@ -1,7 +1,7 @@
-const entities = require('@jetbrains/youtrack-scripting-api/entities');
-const engine = require('./engine');
+import * as entities from '@jetbrains/youtrack-scripting-api/entities';
+import * as engine from './engine';
 
-exports.rule = entities.Issue.onChange({
+export const rule = entities.Issue.onChange({
   title: 'Remove the calendar events of deleted issues',
   runOn: {
     removal: true
@@ -13,7 +13,7 @@ exports.rule = entities.Issue.onChange({
   },
   asyncFunctions: {
     removeEvents: (ctx) => {
-      engine.removeEvents(ctx.settings, ctx.load('events'));
+      engine.removeEvents(ctx.settings || {}, ctx.load('events'));
     }
   },
   requirements: {}

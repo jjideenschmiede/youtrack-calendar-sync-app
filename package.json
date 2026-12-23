@@ -1,13 +1,14 @@
 {
   "name": "youtrack-calendar-sync-app",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.app.json && vite build && youtrack-app app validate",
+    "build": "tsc -p tsconfig.app.json && tsc -p tsconfig.test.json && vite build && tsc -p tsconfig.backend.json && youtrack-app app validate",
     "lint": "eslint --report-unused-disable-directives --max-warnings 0",
-    "test": "node --test test/*.test.mjs",
+    "pretest": "tsc -p tsconfig.backend.json --outDir .build/backend",
+    "test": "node --test test/*.test.ts",
     "pack": "rm -rf youtrack-calendar-sync-app.zip && cd dist/ && bestzip ../youtrack-calendar-sync-app.zip *",
     "upload": "youtrack-app app upload"
   },
@@ -24,6 +25,8 @@
     "@eslint/js": "^9.13.0",
     "@jetbrains/eslint-config": "^6.0.2",
     "@jetbrains/youtrack-apps-tools": "^1.0.0",
+    "@jetbrains/youtrack-workflow-types": "^2026.2.0",
+    "@types/node": "^22.20.8",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.4",
@@ -34,9 +37,13 @@
     "eslint-plugin-react-hooks": "^5.0.0",
     "eslint-plugin-react-refresh": "^0.4.6",
     "globals": "^15.11.0",
+    "jiti": "^2.7.0",
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.0.1",
     "vite": "^6.0.1",
     "vite-plugin-static-copy": "^2.2.0"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }

@@ -17,5 +17,6 @@
     /* Linting */
     "strict": true
   },
-  "include": ["src", "@types"]
+  "include": ["src", "@types"],
+  "exclude": ["src/backend"]
 }

@@ -3,15 +3,20 @@ import process from 'node:process';
 
 const [notesPath, manifestPath] = process.argv.slice(2);
 
-function escapeHtml(text) {
+function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function sentence(text) {
+function sentence(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-const sections = [];
+interface Section {
+  title: string;
+  items: string[];
+}
+
+const sections: Section[] = [];
 fs.readFileSync(notesPath, 'utf8').split('\n').forEach((line) => {
   if (line.startsWith('## ')) {
     sections.push({title: line.slice(3).replace(/^[^A-Za-z]+/, ''), items: []});

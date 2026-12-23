@@ -1,8 +1,18 @@
-const http = require('@jetbrains/youtrack-scripting-api/http');
-const providers = require('./providers');
-const i18n = require('./i18n');
+import * as http from '@jetbrains/youtrack-scripting-api/http';
+import type {Connection, Response} from '@jetbrains/youtrack-scripting-api/http';
+import type {BaseHttpContext, HttpMethod, ProjectHttpContext} from '@jetbrains/youtrack-scripting-api/apps';
+import type {Project, User} from '@jetbrains/youtrack-scripting-api/entities';
+import * as providers from './providers';
+import type {ApiRequest, Credentials, Provider, ProviderResponse} from './providers';
+import * as i18n from './i18n';
+import type {Language} from './i18n';
+import {MAPPING_KEYS, parseJson, record, resolvedMode} from './model';
+import type {
+  AccountStatus, CalendarInfo, FieldMapping, FieldType, JsonRecord, MappingKey, OAuthAuthorization, Preferences,
+  ProjectField, Settings
+} from './model';
 
-const LOG_PREFIX = 'calendar-sync: ';
+export const LOG_PREFIX = 'calendar-sync: ';
 const OAUTH_CALLBACK_PATTERN = /^https?:\/\/[^\s?#]+\/api\/appResources\/[^\s?#/]+\/widgets\/oauth-callback\/index\.html$/;
 const REFRESH_MARGIN = 60 * 1000;
 const STATUS_OK = 200;
@@ -12,91 +22,121 @@ const REFRESH_REJECTED = [400, 401];
 const STATUS_UNAUTHORIZED = 401;
 const MAX_CALENDAR_PAGES = 4;
 const MAX_NAME_LENGTH = 120;
-const RESOLVED_MODES = ['keep', 'mark', 'remove'];
-const DEFAULT_PREFERENCES = {enabled: false, calendarId: null, calendarName: null, timeBlocks: true, resolved: 'mark'};
 const SPENT_TIME_FIELD = 'Spent time';
-const MAPPING_KEYS = ['start', 'end', 'estimation', 'assignee'];
-const MAPPING_TYPES = {
+const MAPPING_TYPES: Record<MappingKey, FieldType[]> = {
   start: ['date', 'dateTime'],
   end: ['date', 'dateTime'],
   estimation: ['period'],
   assignee: ['user']
 };
 
-function parseJson(value, fallback) {
-  if (!value) {
-    return fallback;
-  }
-  try {
-    return JSON.parse(value);
-  } catch {
-    return fallback;
-  }
+export type GlobalContext = BaseHttpContext<Settings>;
+export type ProjectContext = ProjectHttpContext<Settings>;
+
+export interface Endpoint<TContext> {
+  scope: 'global' | 'project';
+  method: HttpMethod;
+  path: string;
+  permissions?: string[];
+  handle(ctx: TContext): void;
 }
 
-function respond(ctx, produce) {
-  let lang = 'en';
+export interface Handler<TContext> {
+  endpoints: Endpoint<TContext>[];
+}
+
+export interface StoredAccount {
+  provider?: string;
+  name?: string | null;
+  needsReconnect?: boolean;
+  connectedAt?: number;
+}
+
+export interface Connected {
+  account: StoredAccount;
+  provider: Provider;
+}
+
+export interface ApiResult {
+  code: number;
+  body: JsonRecord;
+}
+
+export interface ProjectMapping {
+  fields: ProjectField[];
+  mapping: FieldMapping;
+  detected: FieldMapping;
+  saved: boolean;
+  types: Record<string, FieldType>;
+  confidential: boolean;
+}
+
+type StoredMapping = Partial<FieldMapping> & {saved?: boolean; confidential?: boolean};
+
+export function respond(ctx: GlobalContext, produce: (lang: Language) => unknown): void {
+  let lang: Language = 'en';
   try {
     lang = i18n.language(ctx);
     ctx.response.json(produce(lang));
   } catch (e) {
-    console.error(LOG_PREFIX + i18n.errorMessage('en', e) + (e && e.stack ? '\n' + e.stack : ''));
-    ctx.response.json({error: i18n.errorMessage(lang, e && (e.i18nKey || e.isPublic) ? e : null)});
+    const details = i18n.errorDetails(e);
+    console.error(LOG_PREFIX + i18n.errorMessage('en', e) + (details.stack ? '\n' + details.stack : ''));
+    ctx.response.json({error: i18n.errorMessage(lang, details.i18nKey || details.isPublic ? e : null)});
   }
 }
 
-function requestBody(ctx) {
+export function requestBody(ctx: GlobalContext): JsonRecord {
   try {
-    return ctx.request.json() || {};
+    return record(ctx.request.json());
   } catch {
     return i18n.fail('invalidBody');
   }
 }
 
-function isGuest(user) {
+function isGuest(user: User | null | undefined): boolean {
   return !user || user.login === 'guest';
 }
 
-function requireUser(user) {
-  if (isGuest(user)) {
-    i18n.fail('guestNotAllowed');
+export function requireUser(user: User | null | undefined): User {
+  if (!user || isGuest(user)) {
+    return i18n.fail('guestNotAllowed');
   }
   return user;
 }
 
-function findProvider(id) {
+export function findProvider(id: unknown): Provider {
   const provider = providers.find(id);
   if (!provider) {
-    i18n.fail('unknownProvider', {provider: id});
+    return i18n.fail('unknownProvider', typeof id === 'string' ? {provider: id} : {});
   }
   return provider;
 }
 
-function readAccount(user) {
-  if (isGuest(user)) {
+export function readAccount(user: User | null | undefined): Connected | null {
+  if (!user || isGuest(user)) {
     return null;
   }
-  const account = parseJson(user.extensionProperties.calendarSyncAccount, null);
+  const account = parseJson<StoredAccount>(user.extensionProperties.calendarSyncAccount);
   const provider = account ? providers.find(account.provider) : null;
-  return provider ? {account: account, provider: provider} : null;
+  return account && provider ? {account: account, provider: provider} : null;
 }
 
-function readCredentials(user) {
-  return parseJson(user.extensionProperties.calendarSyncCredentials, null);
+function readCredentials(user: User): Credentials | null {
+  return parseJson<Credentials>(user.extensionProperties.calendarSyncCredentials);
 }
 
-function readPreferences(user) {
-  const stored = parseJson(user.extensionProperties.calendarSyncPreferences, null) || {};
+export function readPreferences(user: User): Preferences {
+  const stored = parseJson<Partial<Preferences>>(user.extensionProperties.calendarSyncPreferences) || {};
   return {
     enabled: stored.enabled === true && !!stored.calendarId,
     calendarId: stored.calendarId || null,
     calendarName: stored.calendarName || null,
     timeBlocks: stored.timeBlocks !== false,
-    resolved: RESOLVED_MODES.indexOf(stored.resolved) !== -1 ? stored.resolved : DEFAULT_PREFERENCES.resolved
+    resolved: resolvedMode(stored.resolved)
   };
 }
 
-function accountStatus(user, lang, settings) {
+export function accountStatus(user: User, lang: Language, settings: Settings): AccountStatus {
   const connection = readAccount(user);
   return {
     providers: providers.all().map((provider) => providers.describe(provider, lang, settings)),
@@ -111,14 +151,14 @@ function accountStatus(user, lang, settings) {
   };
 }
 
-function encodeForm(form) {
+function encodeForm(form: Record<string, string | null | undefined>): string {
   return Object.keys(form)
     .filter((key) => form[key] !== null && form[key] !== undefined)
-    .map((key) => encodeURIComponent(key) + '=' + encodeURIComponent(form[key]))
+    .map((key) => encodeURIComponent(key) + '=' + encodeURIComponent(String(form[key])))
     .join('&');
 }
 
-function execute(request, authorize) {
+export function execute(request: ApiRequest, authorize: (connection: Connection) => void): Response {
   const connection = new http.Connection(request.url);
   connection.addHeader('Accept', 'application/json');
   authorize(connection);
@@ -136,27 +176,33 @@ function execute(request, authorize) {
     : connection.postSync(request.path, query, payload);
 }
 
-function responseBody(response) {
-  return response && response.response ? parseJson(response.response, {}) : {};
+export function responseBody(response: ProviderResponse): JsonRecord {
+  return response && response.response ? record(parseJson(response.response)) : {};
 }
 
-function clientCall(settings, provider, request) {
-  if (!providers.isConfigured(provider, settings)) {
-    i18n.fail('providerNotConfigured', {provider: provider.name});
+function clientCredentials(settings: Settings, provider: Provider): {id: string; secret: string} {
+  const id = settings ? settings[provider.settings.clientId] : null;
+  const secret = settings ? settings[provider.settings.clientSecret] : null;
+  if (!id || !secret) {
+    return i18n.fail('providerNotConfigured', {provider: provider.name});
   }
-  const clientId = String(settings[provider.settings.clientId]).trim();
-  return execute(request, (connection) => connection.basicAuth(clientId, settings[provider.settings.clientSecret]));
+  return {id: String(id).trim(), secret: secret};
 }
 
-function markReconnect(user, needed) {
-  const account = parseJson(user.extensionProperties.calendarSyncAccount, null);
+function clientCall(settings: Settings, provider: Provider, request: ApiRequest): Response {
+  const client = clientCredentials(settings, provider);
+  return execute(request, (connection) => connection.basicAuth(client.id, client.secret));
+}
+
+function markReconnect(user: User, needed: boolean): void {
+  const account = parseJson<StoredAccount>(user.extensionProperties.calendarSyncAccount);
   if (account && (account.needsReconnect === true) !== needed) {
     account.needsReconnect = needed;
     user.extensionProperties.calendarSyncAccount = JSON.stringify(account);
   }
 }
 
-function renewToken(settings, user, provider, credentials) {
+function renewToken(settings: Settings, user: User, provider: Provider, credentials: Credentials): string {
   const response = clientCall(settings, provider, provider.oauth.refreshRequest(credentials));
   if (!response || !response.isSuccess) {
     if (response && REFRESH_REJECTED.indexOf(response.code) !== -1) {
@@ -171,12 +217,12 @@ function renewToken(settings, user, provider, credentials) {
   return renewed.accessToken;
 }
 
-function accessToken(settings, user, provider, force, margin) {
+function accessToken(settings: Settings, user: User, provider: Provider, force: boolean, margin?: number): string {
   const credentials = readCredentials(user);
   if (!credentials || !credentials.refreshToken) {
-    i18n.fail('notConnected');
+    return i18n.fail('notConnected');
   }
-  const account = parseJson(user.extensionProperties.calendarSyncAccount, null);
+  const account = parseJson<StoredAccount>(user.extensionProperties.calendarSyncAccount);
   if (account && account.needsReconnect === true) {
     i18n.fail('authorizationExpired', {provider: provider.name});
   }
@@ -186,7 +232,7 @@ function accessToken(settings, user, provider, force, margin) {
   return renewToken(settings, user, provider, credentials);
 }
 
-function call(settings, user, provider, request, tolerated) {
+export function call(settings: Settings, user: User, provider: Provider, request: ApiRequest, tolerated?: number[]): ApiResult {
   let response = execute(request, (connection) => connection.bearerAuth(accessToken(settings, user, provider, false)));
   if (response && response.code === STATUS_UNAUTHORIZED) {
     response = execute(request, (connection) => connection.bearerAuth(accessToken(settings, user, provider, true)));
@@ -195,18 +241,18 @@ function call(settings, user, provider, request, tolerated) {
     markReconnect(user, true);
   }
   if (!response || (!response.isSuccess && (tolerated || []).indexOf(response.code) === -1)) {
-    provider.fail(response);
+    return provider.fail(response);
   }
   return {code: response.code, body: responseBody(response)};
 }
 
-function prepareLongRun(settings, user, provider) {
+export function prepareLongRun(settings: Settings, user: User, provider: Provider): void {
   accessToken(settings, user, provider, false, LONG_RUN_MARGIN);
 }
 
-function listCalendars(settings, user, provider) {
-  let calendars = [];
-  let pageToken = null;
+export function listCalendars(settings: Settings, user: User, provider: Provider): CalendarInfo[] {
+  let calendars: CalendarInfo[] = [];
+  let pageToken: string | null = null;
   for (let page = 0; page < MAX_CALENDAR_PAGES; page++) {
     const parsed = provider.parseCalendars(call(settings, user, provider, provider.calendarsRequest(pageToken)).body);
     calendars = calendars.concat(parsed.calendars);
@@ -218,7 +264,7 @@ function listCalendars(settings, user, provider) {
   return calendars.sort((a, b) => Number(b.primary) - Number(a.primary) || a.name.localeCompare(b.name));
 }
 
-function cleanRedirectUri(value) {
+function cleanRedirectUri(value: unknown): string {
   const uri = typeof value === 'string' ? value.trim() : '';
   if (!OAUTH_CALLBACK_PATTERN.test(uri)) {
     i18n.fail('oauthRedirectInvalid');
@@ -226,27 +272,26 @@ function cleanRedirectUri(value) {
   return uri;
 }
 
-function oauthAuthorization(settings, provider, redirectUri) {
-  if (!providers.isConfigured(provider, settings)) {
-    i18n.fail('providerNotConfigured', {provider: provider.name});
-  }
+export function oauthAuthorization(settings: Settings, provider: Provider, redirectUri: unknown): OAuthAuthorization {
+  const client = clientCredentials(settings, provider);
   return {
     authorizeUrl: provider.oauth.authorizeUrl,
-    clientId: String(settings[provider.settings.clientId]).trim(),
+    clientId: client.id,
     redirectUri: cleanRedirectUri(redirectUri),
     scope: provider.oauth.scope,
     params: provider.oauth.authorizeParams
   };
 }
 
-function connect(settings, user, provider, grant) {
-  if (!grant || typeof grant.code !== 'string' || !grant.code.trim()) {
-    i18n.fail('oauthCodeMissing');
+export function connect(settings: Settings, user: User, provider: Provider, grant: unknown): CalendarInfo[] {
+  const input = record(grant);
+  if (typeof input.code !== 'string' || !input.code.trim()) {
+    return i18n.fail('oauthCodeMissing');
   }
   const response = clientCall(settings, provider, provider.oauth.codeRequest({
-    code: grant.code.trim(),
-    verifier: typeof grant.verifier === 'string' ? grant.verifier : null,
-    redirectUri: cleanRedirectUri(grant.redirectUri)
+    code: input.code.trim(),
+    verifier: typeof input.verifier === 'string' ? input.verifier : null,
+    redirectUri: cleanRedirectUri(input.redirectUri)
   }));
   if (!response || !response.isSuccess) {
     provider.fail(response);
@@ -256,7 +301,7 @@ function connect(settings, user, provider, grant) {
   const previousAccount = user.extensionProperties.calendarSyncAccount || null;
   user.extensionProperties.calendarSyncCredentials = JSON.stringify(provider.oauth.parseToken(responseBody(response), null));
   markReconnect(user, false);
-  let calendars;
+  let calendars: CalendarInfo[];
   try {
     calendars = listCalendars(settings, user, provider);
   } catch (e) {
@@ -273,17 +318,17 @@ function connect(settings, user, provider, grant) {
   return calendars;
 }
 
-function disconnect(settings, user) {
+export function disconnect(_settings: Settings, user: User): string | null {
   const connection = readAccount(user);
   const credentials = readCredentials(user);
-  let unconfirmed = null;
+  let unconfirmed: string | null = null;
   if (connection && credentials && credentials.refreshToken && connection.provider.oauth.revokeRequest) {
-    let code = null;
+    let code: number | null = null;
     try {
       const response = execute(connection.provider.oauth.revokeRequest(credentials), () => undefined);
       code = response ? response.code : null;
     } catch (e) {
-      console.warn(LOG_PREFIX + 'revoking the authorization failed: ' + (e && e.message));
+      console.warn(LOG_PREFIX + 'revoking the authorization failed: ' + i18n.errorDetails(e).message);
     }
     if (code !== STATUS_OK && code !== STATUS_BAD_REQUEST) {
       console.warn(LOG_PREFIX + 'the provider did not confirm the revocation, status ' + (code || 'none'));
@@ -296,7 +341,7 @@ function disconnect(settings, user) {
   return unconfirmed;
 }
 
-function savePreferences(settings, user, body) {
+export function savePreferences(settings: Settings, user: User, body: JsonRecord): void {
   const connection = readAccount(user);
   if (!connection) {
     i18n.fail('notConnected');
@@ -306,7 +351,7 @@ function savePreferences(settings, user, body) {
   if (enabled && !calendarId) {
     i18n.fail('calendarRequired');
   }
-  let calendarName = null;
+  let calendarName: string | null = null;
   if (calendarId) {
     const calendar = listCalendars(settings, user, connection.provider).find((item) => item.id === calendarId);
     if (!calendar) {
@@ -314,19 +359,20 @@ function savePreferences(settings, user, body) {
     }
     calendarName = calendar.name;
   }
-  user.extensionProperties.calendarSyncPreferences = JSON.stringify({
+  const preferences: Preferences = {
     enabled: enabled,
     calendarId: calendarId,
     calendarName: calendarName,
     timeBlocks: body.timeBlocks !== false,
-    resolved: RESOLVED_MODES.indexOf(body.resolved) !== -1 ? body.resolved : DEFAULT_PREFERENCES.resolved
-  });
+    resolved: resolvedMode(body.resolved)
+  };
+  user.extensionProperties.calendarSyncPreferences = JSON.stringify(preferences);
 }
 
-function createCalendar(settings, user, name) {
+export function createCalendar(settings: Settings, user: User, name: unknown): CalendarInfo {
   const connection = readAccount(user);
   if (!connection) {
-    i18n.fail('notConnected');
+    return i18n.fail('notConnected');
   }
   const cleaned = typeof name === 'string' ? name.trim().slice(0, MAX_NAME_LENGTH) : '';
   if (!cleaned) {
@@ -336,7 +382,7 @@ function createCalendar(settings, user, name) {
   return provider.parseCalendar(call(settings, user, provider, provider.createCalendarRequest(cleaned)).body);
 }
 
-function fieldType(typeName) {
+export function fieldType(typeName: unknown): FieldType | null {
   const type = String(typeName || '').toLowerCase();
   if (type === 'period') {
     return 'period';
@@ -350,8 +396,8 @@ function fieldType(typeName) {
   return type.indexOf('user') === 0 ? 'user' : null;
 }
 
-function projectFields(project) {
-  const fields = [];
+function projectFields(project: Project): ProjectField[] {
+  const fields: ProjectField[] = [];
   try {
     project.fields.forEach((field) => {
       const type = fieldType(field.typeName);
@@ -360,17 +406,17 @@ function projectFields(project) {
       }
     });
   } catch (e) {
-    console.warn(LOG_PREFIX + 'cannot read the fields of ' + project.key + ': ' + (e && e.message));
+    console.warn(LOG_PREFIX + 'cannot read the fields of ' + project.key + ': ' + i18n.errorDetails(e).message);
   }
   return fields;
 }
 
-function firstField(fields, types, pattern) {
+function firstField(fields: ProjectField[], types: FieldType[], pattern?: RegExp): string | null {
   const match = fields.find((field) => types.indexOf(field.type) !== -1 && (!pattern || pattern.test(field.name)));
   return match ? match.name : null;
 }
 
-function detectMapping(fields) {
+export function detectMapping(fields: ProjectField[]): FieldMapping {
   const start = firstField(fields, ['dateTime'], /start|begin|planned|scheduled|termin/i) ||
     firstField(fields, ['date'], /start|begin|planned|scheduled|termin/i) ||
     firstField(fields, ['dateTime']) ||
@@ -388,21 +434,25 @@ function detectMapping(fields) {
   return {start: start, end: end, estimation: estimation, assignee: assignee};
 }
 
-function isValidField(fields, key, name) {
+function isValidField(fields: ProjectField[], key: MappingKey, name: string): boolean {
   return fields.some((field) => field.name === name && MAPPING_TYPES[key].indexOf(field.type) !== -1);
 }
 
-function readMapping(project) {
+function storedMapping(project: Project): StoredMapping | null {
+  const stored = parseJson<StoredMapping>(project.extensionProperties.calendarSyncMapping);
+  return stored && stored.saved === true ? stored : null;
+}
+
+export function readMapping(project: Project): ProjectMapping {
   const fields = projectFields(project);
-  const stored = parseJson(project.extensionProperties.calendarSyncMapping, null);
+  const stored = storedMapping(project);
   const detected = detectMapping(fields);
-  const saved = !!stored && stored.saved === true;
-  const mapping = {};
+  const mapping: FieldMapping = {start: null, end: null, estimation: null, assignee: null};
   MAPPING_KEYS.forEach((key) => {
-    const name = saved ? stored[key] || null : detected[key];
+    const name = stored ? stored[key] || null : detected[key];
     mapping[key] = name && isValidField(fields, key, name) ? name : null;
   });
-  const types = {};
+  const types: Record<string, FieldType> = {};
   fields.forEach((field) => {
     types[field.name] = field.type;
   });
@@ -410,23 +460,23 @@ function readMapping(project) {
     fields: fields,
     mapping: mapping,
     detected: detected,
-    saved: saved,
+    saved: !!stored,
     types: types,
-    confidential: saved && stored.confidential === true
+    confidential: !!stored && stored.confidential === true
   };
 }
 
-function mappedFields(project) {
-  const stored = parseJson(project.extensionProperties.calendarSyncMapping, null);
-  const mapping = stored && stored.saved === true ? stored : readMapping(project).mapping;
-  return MAPPING_KEYS.map((key) => mapping[key]).filter((name) => typeof name === 'string' && !!name);
+export function mappedFields(project: Project): string[] {
+  const mapping: Partial<FieldMapping> = storedMapping(project) || readMapping(project).mapping;
+  return MAPPING_KEYS.map((key) => mapping[key]).filter((name): name is string => typeof name === 'string' && !!name);
 }
 
-function saveMapping(project, body) {
+export function saveMapping(project: Project, body: JsonRecord): void {
   const fields = projectFields(project);
-  const mapping = {saved: true, confidential: !!body && body.confidential === true};
+  const mapping: StoredMapping = {saved: true, confidential: !!body && body.confidential === true};
   MAPPING_KEYS.forEach((key) => {
-    const name = body && typeof body[key] === 'string' && body[key].trim() ? body[key].trim() : null;
+    const value = body ? body[key] : null;
+    const name = typeof value === 'string' && value.trim() ? value.trim() : null;
     if (name && !isValidField(fields, key, name)) {
       i18n.fail('fieldInvalid', {field: name});
     }
@@ -436,34 +486,8 @@ function saveMapping(project, body) {
   markProject(project);
 }
 
-function markProject(project) {
+export function markProject(project: Project): void {
   if (project.extensionProperties.calendarSyncActive !== true) {
     project.extensionProperties.calendarSyncActive = true;
   }
 }
-
-exports.LOG_PREFIX = LOG_PREFIX;
-exports.parseJson = parseJson;
-exports.respond = respond;
-exports.requestBody = requestBody;
-exports.requireUser = requireUser;
-exports.findProvider = findProvider;
-exports.readAccount = readAccount;
-exports.readPreferences = readPreferences;
-exports.accountStatus = accountStatus;
-exports.execute = execute;
-exports.responseBody = responseBody;
-exports.call = call;
-exports.prepareLongRun = prepareLongRun;
-exports.listCalendars = listCalendars;
-exports.oauthAuthorization = oauthAuthorization;
-exports.connect = connect;
-exports.disconnect = disconnect;
-exports.savePreferences = savePreferences;
-exports.createCalendar = createCalendar;
-exports.fieldType = fieldType;
-exports.detectMapping = detectMapping;
-exports.readMapping = readMapping;
-exports.mappedFields = mappedFields;
-exports.saveMapping = saveMapping;
-exports.markProject = markProject;

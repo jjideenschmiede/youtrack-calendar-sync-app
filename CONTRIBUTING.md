@@ -16,7 +16,7 @@ Pull requests are welcome, but they cannot be merged on GitHub directly. We revi
 ## Development
 
 > [!NOTE]
-> You need to have Node.js and npm installed to install, build, and pack the app.
+> You need Node.js 22.18 or newer and npm to install, build, and pack the app.
 
 Install the dependencies:
 

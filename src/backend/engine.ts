@@ -1,9 +1,15 @@
-const entities = require('@jetbrains/youtrack-scripting-api/entities');
-const dateTime = require('@jetbrains/youtrack-scripting-api/date-time');
-const common = require('./common');
-const summaries = require('./summaries');
-const events = require('./events');
-const i18n = require('./i18n');
+import * as entities from '@jetbrains/youtrack-scripting-api/entities';
+import type {Issue, User} from '@jetbrains/youtrack-scripting-api/entities';
+import * as dateTime from '@jetbrains/youtrack-scripting-api/date-time';
+import * as common from './common';
+import type {ProjectMapping} from './common';
+import * as summaries from './summaries';
+import * as events from './events';
+import type {CalendarEvent, EventInput} from './events';
+import * as i18n from './i18n';
+import {parseJson} from './model';
+import type {FieldMapping, FieldType, Preferences, Settings, SyncResult} from './model';
+import type {Provider} from './providers';
 
 const MINUTES_PER_DAY = 8 * 60;
 const DAYS_PER_WEEK = 5;
@@ -15,31 +21,74 @@ const SUMMARY_RETRY_DELAY = 10 * 60 * 1000;
 const MAX_SUMMARIES_PER_DAY = 20;
 const VISIBILITY_PROPERTIES = ['permittedGroups', 'permittedUsers'];
 
-function fieldValue(issue, name) {
+interface PeriodValue {
+  getMinutes?: () => unknown;
+  getHours?: () => unknown;
+  getDays?: () => unknown;
+  getWeeks?: () => unknown;
+}
+
+interface AssigneeValue {
+  login?: string;
+  forEach?: (visitor: (user: User | null) => void) => void;
+}
+
+interface EventEntry {
+  provider: string;
+  calendarId: string;
+  eventId: string;
+  hash: string;
+}
+
+interface SummaryCache {
+  hash?: string;
+  text?: string;
+  failedAt?: number;
+  day?: string;
+  count?: number;
+}
+
+interface EventTarget {
+  calendarId: string;
+  eventId: string;
+  freshId: string;
+  known: boolean;
+}
+
+type SummaryReader = () => string | null;
+
+function fieldValue(issue: Issue, name: string | null): unknown {
   if (!name) {
     return null;
   }
   try {
-    const value = issue.fields[name];
+    const value: unknown = issue.fields[name];
     return value === undefined ? null : value;
   } catch {
     return null;
   }
 }
 
-function periodPart(period, method) {
-  return typeof period[method] === 'function' ? Number(period[method]()) || 0 : 0;
+function amount(value: unknown): number {
+  return Number(value) || 0;
 }
 
-function periodMinutes(period) {
+function periodMinutes(value: unknown): number {
+  const period = value as PeriodValue | null | undefined;
   if (!period || typeof period.getMinutes !== 'function') {
     return 0;
   }
-  const days = periodPart(period, 'getDays') + DAYS_PER_WEEK * periodPart(period, 'getWeeks');
-  return periodPart(period, 'getMinutes') + 60 * periodPart(period, 'getHours') + MINUTES_PER_DAY * days;
+  const hours = typeof period.getHours === 'function' ? amount(period.getHours()) : 0;
+  const weeks = typeof period.getWeeks === 'function' ? amount(period.getWeeks()) : 0;
+  const days = (typeof period.getDays === 'function' ? amount(period.getDays()) : 0) + DAYS_PER_WEEK * weeks;
+  return amount(period.getMinutes()) + 60 * hours + MINUTES_PER_DAY * days;
 }
 
-function localDate(timestamp, type, user) {
+function fieldTypeOf(project: ProjectMapping, name: string | null): FieldType | undefined {
+  return name ? project.types[name] : undefined;
+}
+
+function localDate(timestamp: unknown, type: FieldType | undefined, user: User): string | null {
   if (typeof timestamp !== 'number') {
     return null;
   }
@@ -53,14 +102,14 @@ function localDate(timestamp, type, user) {
   }
 }
 
-function assignees(issue, mapping) {
-  const users = {};
-  const value = fieldValue(issue, mapping.assignee);
+function assignees(issue: Issue, mapping: FieldMapping): Record<string, User> {
+  const users: Record<string, User> = {};
+  const value = fieldValue(issue, mapping.assignee) as AssigneeValue | null;
   if (!value) {
     return users;
   }
   if (value.login) {
-    users[value.login] = value;
+    users[value.login] = value as User;
   } else if (typeof value.forEach === 'function') {
     value.forEach((user) => {
       if (user && user.login) {
@@ -71,16 +120,16 @@ function assignees(issue, mapping) {
   return users;
 }
 
-function readSummary(settings, issue) {
+function readSummary(settings: Settings, issue: Issue): string | null {
   if (!summaries.isConfigured(settings) || !summaries.isWorthSummarizing(issue.description)) {
     return null;
   }
   const hash = summaries.fingerprint(settings, issue.summary, issue.description);
-  const cached = common.parseJson(issue.extensionProperties.calendarSyncSummary, null);
+  const cached = parseJson<SummaryCache>(issue.extensionProperties.calendarSyncSummary);
   if (cached && cached.hash === hash && cached.text) {
     return cached.text;
   }
-  if (cached && cached.hash === hash && Date.now() - cached.failedAt < SUMMARY_RETRY_DELAY) {
+  if (cached && cached.hash === hash && typeof cached.failedAt === 'number' && Date.now() - cached.failedAt < SUMMARY_RETRY_DELAY) {
     return null;
   }
   const day = events.utcDate(Date.now());
@@ -88,7 +137,7 @@ function readSummary(settings, issue) {
   if (count >= MAX_SUMMARIES_PER_DAY) {
     return null;
   }
-  const usage = {hash: hash, day: day, count: count + 1};
+  const usage: SummaryCache = {hash: hash, day: day, count: count + 1};
   try {
     const text = summaries.summarize(settings, issue.summary, issue.description);
     issue.extensionProperties.calendarSyncSummary = JSON.stringify(Object.assign(usage, {text: text}));
@@ -100,8 +149,8 @@ function readSummary(settings, issue) {
   }
 }
 
-function summaryReader(settings, issue) {
-  const state = {loaded: false, text: null};
+function summaryReader(settings: Settings, issue: Issue): SummaryReader {
+  const state: {loaded: boolean; text: string | null} = {loaded: false, text: null};
   return () => {
     if (!state.loaded) {
       state.loaded = true;
@@ -111,11 +160,11 @@ function summaryReader(settings, issue) {
   };
 }
 
-function wantedEvent(issue, user, project, preferences, summary) {
+function wantedEvent(issue: Issue, user: User, project: ProjectMapping, preferences: Preferences, summary: SummaryReader): CalendarEvent | null {
   const start = fieldValue(issue, project.mapping.start);
   const end = fieldValue(issue, project.mapping.end);
-  const startType = project.types[project.mapping.start];
-  const input = {
+  const startType = fieldTypeOf(project, project.mapping.start);
+  const input: EventInput = {
     issueId: issue.id,
     summary: issue.summary,
     description: issue.description,
@@ -125,7 +174,7 @@ function wantedEvent(issue, user, project, preferences, summary) {
     startTimestamp: typeof start === 'number' ? start : null,
     startHasTime: startType === 'dateTime',
     startDate: localDate(start, startType, user),
-    endDate: localDate(end, project.types[project.mapping.end], user),
+    endDate: localDate(end, fieldTypeOf(project, project.mapping.end), user),
     estimateMinutes: periodMinutes(fieldValue(issue, project.mapping.estimation))
   };
   if (!events.isWanted(input, preferences)) {
@@ -135,7 +184,7 @@ function wantedEvent(issue, user, project, preferences, summary) {
   return events.build(text ? Object.assign(input, {description: text}) : input, preferences);
 }
 
-function deleteEvent(settings, user, entry) {
+function deleteEvent(settings: Settings, user: User, entry: EventEntry): void {
   const connection = common.readAccount(user);
   if (!connection || connection.provider.id !== entry.provider) {
     return;
@@ -144,9 +193,9 @@ function deleteEvent(settings, user, entry) {
   common.call(settings, user, provider, provider.deleteEventRequest(entry.calendarId, entry.eventId), [STATUS_NOT_FOUND, STATUS_GONE]);
 }
 
-function upsertEvent(settings, user, provider, target, event) {
+function upsertEvent(settings: Settings, user: User, provider: Provider, target: EventTarget, event: CalendarEvent): string {
   const missing = [STATUS_NOT_FOUND, STATUS_GONE];
-  const insert = (eventId, tolerated) => common.call(
+  const insert = (eventId: string, tolerated: number[]) => common.call(
     settings, user, provider, provider.insertEventRequest(target.calendarId, eventId, event), tolerated
   ).code;
   const update = () => common.call(
@@ -162,33 +211,37 @@ function upsertEvent(settings, user, provider, target, event) {
   return target.freshId;
 }
 
-function syncUser(settings, issue, project, user, isAssignee, existing, summary) {
+function syncUser(
+  settings: Settings, issue: Issue, project: ProjectMapping, user: User | null, isAssignee: boolean,
+  existing: EventEntry | null, summary: SummaryReader
+): EventEntry | null {
   const connection = user ? common.readAccount(user) : null;
   const preferences = user ? common.readPreferences(user) : null;
-  const active = !!connection && isAssignee && preferences.enabled && issue.isVisibleTo(user);
-  const event = active ? wantedEvent(issue, user, project, preferences, summary) : null;
-  const sameTarget = !!existing && !!event && existing.provider === connection.provider.id &&
-    existing.calendarId === preferences.calendarId;
-  if (existing && !sameTarget && user) {
+  const calendarId = preferences && preferences.enabled ? preferences.calendarId : null;
+  const active = !!user && !!connection && isAssignee && !!calendarId && issue.isVisibleTo(user);
+  const event = active && user && preferences ? wantedEvent(issue, user, project, preferences, summary) : null;
+  const known = existing && event && connection && existing.provider === connection.provider.id &&
+    existing.calendarId === calendarId ? existing : null;
+  if (existing && !known && user) {
     deleteEvent(settings, user, existing);
   }
-  if (!event) {
+  if (!event || !user || !connection || !calendarId) {
     return null;
   }
-  const hash = events.fingerprint(preferences.calendarId, event);
-  if (sameTarget && existing.hash === hash) {
-    return existing;
+  const hash = events.fingerprint(calendarId, event);
+  if (known && known.hash === hash) {
+    return known;
   }
   const eventId = upsertEvent(settings, user, connection.provider, {
-    calendarId: preferences.calendarId,
-    eventId: sameTarget ? existing.eventId : events.eventId(issue.id, user.login),
+    calendarId: calendarId,
+    eventId: known ? known.eventId : events.eventId(issue.id, user.login),
     freshId: events.freshEventId(issue.id, user.login),
-    known: sameTarget
+    known: !!known
   }, event);
-  return {provider: connection.provider.id, calendarId: preferences.calendarId, eventId: eventId, hash: hash};
+  return {provider: connection.provider.id, calendarId: calendarId, eventId: eventId, hash: hash};
 }
 
-function findUser(login) {
+function findUser(login: string): User | null {
   try {
     return entities.User.findByLogin(login);
   } catch {
@@ -196,14 +249,14 @@ function findUser(login) {
   }
 }
 
-function syncIssue(settings, issue, onlyLogin) {
+export function syncIssue(settings: Settings, issue: Issue, onlyLogin: string | null): SyncResult {
   const project = common.readMapping(issue.project);
   const stored = issue.extensionProperties.calendarSyncEvents || null;
-  const state = common.parseJson(stored, {}) || {};
+  const state = parseJson<Record<string, EventEntry>>(stored) || {};
   const targets = issue.isReported ? assignees(issue, project.mapping) : {};
   const logins = Object.keys(state).concat(Object.keys(targets).filter((login) => !(login in state)));
   const summary = summaryReader(settings, issue);
-  const result = {synced: 0, failed: 0};
+  const result: SyncResult = {synced: 0, failed: 0};
   logins.filter((login) => !onlyLogin || login === onlyLogin).forEach((login) => {
     const user = targets[login] || findUser(login);
     try {
@@ -226,8 +279,8 @@ function syncIssue(settings, issue, onlyLogin) {
   return result;
 }
 
-function removeEvents(settings, stored) {
-  const state = common.parseJson(stored, {}) || {};
+export function removeEvents(settings: Settings, stored: unknown): void {
+  const state = parseJson<Record<string, EventEntry>>(stored) || {};
   Object.keys(state).forEach((login) => {
     const user = findUser(login);
     if (!user) {
@@ -241,7 +294,7 @@ function removeEvents(settings, stored) {
   });
 }
 
-function isChanged(issue, name) {
+function isChanged(issue: Issue, name: string): boolean {
   if (!name) {
     return false;
   }
@@ -252,7 +305,7 @@ function isChanged(issue, name) {
   }
 }
 
-function isVisibilityChanged(issue) {
+function isVisibilityChanged(issue: Issue): boolean {
   return VISIBILITY_PROPERTIES.some((name) => {
     try {
       return issue.isChanged(name);
@@ -262,7 +315,7 @@ function isVisibilityChanged(issue) {
   });
 }
 
-function isRelevantChange(issue) {
+export function isRelevantChange(issue: Issue): boolean {
   if (issue.becomesReported || issue.becomesResolved || issue.becomesUnresolved ||
     issue.isChanged('summary') || issue.isChanged('description') || issue.isChanged('project') ||
     isVisibilityChanged(issue)) {
@@ -270,7 +323,3 @@ function isRelevantChange(issue) {
   }
   return common.mappedFields(issue.project).some((name) => isChanged(issue, name));
 }
-
-exports.syncIssue = syncIssue;
-exports.removeEvents = removeEvents;
-exports.isRelevantChange = isRelevantChange;

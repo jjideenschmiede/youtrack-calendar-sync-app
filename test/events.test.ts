@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {load} from './load.mjs';
+import type {EventInput, EventPreferences} from '../src/backend/events.ts';
+import {load} from './support.ts';
 
 const events = load('events');
-const preferences = {timeBlocks: true, resolved: 'mark'};
+const preferences: EventPreferences = {timeBlocks: true, resolved: 'mark'};
 const start = Date.UTC(2026, 11, 22, 9, 0, 0);
-const base = {
+const base: EventInput = {
   issueId: 'DEMO-1',
   summary: 'Write the concept',
   url: 'https://youtrack.example.com/issue/DEMO-1',
@@ -17,42 +18,55 @@ const base = {
   estimateMinutes: 90
 };
 
+function build(input: EventInput, chosen: EventPreferences = preferences) {
+  const event = events.build(input, chosen);
+  assert.ok(event);
+  return event;
+}
+
+function timed(input: EventInput) {
+  const event = build(input);
+  assert.ok(!event.allDay);
+  return event;
+}
+
+function allDay(input: EventInput) {
+  const event = build(input);
+  assert.ok(event.allDay);
+  return event;
+}
+
 test('builds a time block from start time and estimation', () => {
-  const event = events.build(base, preferences);
-  assert.equal(event.allDay, false);
+  const event = timed(base);
   assert.equal(event.start, '2026-12-22T09:00:00.000Z');
   assert.equal(event.end, '2026-12-22T10:30:00.000Z');
   assert.equal(event.title, 'DEMO-1 Write the concept');
 });
 
 test('falls back to an all-day event without estimation', () => {
-  const event = events.build({...base, estimateMinutes: 0}, preferences);
-  assert.equal(event.allDay, true);
+  const event = allDay({...base, estimateMinutes: 0});
   assert.equal(event.startDate, '2026-12-22');
   assert.equal(event.endDate, '2026-12-23');
 });
 
 test('uses all-day events when time blocks are switched off', () => {
-  assert.equal(events.build(base, {...preferences, timeBlocks: false}).allDay, true);
+  assert.equal(build(base, {...preferences, timeBlocks: false}).allDay, true);
 });
 
 test('uses all-day events for date fields without a time', () => {
-  assert.equal(events.build({...base, startHasTime: false}, preferences).allDay, true);
+  assert.equal(build({...base, startHasTime: false}).allDay, true);
 });
 
 test('spans several days for estimations longer than a working day', () => {
-  const event = events.build({...base, estimateMinutes: 20 * 60}, preferences);
-  assert.equal(event.allDay, true);
-  assert.equal(event.endDate, '2026-12-25');
+  assert.equal(allDay({...base, estimateMinutes: 20 * 60}).endDate, '2026-12-25');
 });
 
 test('spans from the start to the end date', () => {
-  const event = events.build({...base, startHasTime: false, endDate: '2026-12-24'}, preferences);
-  assert.equal(event.endDate, '2026-12-25');
+  assert.equal(allDay({...base, startHasTime: false, endDate: '2026-12-24'}).endDate, '2026-12-25');
 });
 
 test('ignores an end date before the start', () => {
-  const event = events.build({...base, startHasTime: false, estimateMinutes: 0, endDate: '2026-12-01'}, preferences);
+  const event = allDay({...base, startHasTime: false, estimateMinutes: 0, endDate: '2026-12-01'});
   assert.equal(event.endDate, '2026-12-23');
 });
 
@@ -63,17 +77,17 @@ test('skips issues without a start date', () => {
 test('handles resolved issues according to the preference', () => {
   const resolved = {...base, resolved: true};
   assert.equal(events.build(resolved, {...preferences, resolved: 'remove'}), null);
-  assert.equal(events.build(resolved, {...preferences, resolved: 'keep'}).done, false);
-  const marked = events.build(resolved, preferences);
+  assert.equal(build(resolved, {...preferences, resolved: 'keep'}).done, false);
+  const marked = build(resolved);
   assert.equal(marked.done, true);
   assert.ok(marked.title.endsWith('DEMO-1 Write the concept'));
   assert.notEqual(marked.title, 'DEMO-1 Write the concept');
 });
 
 test('changes the fingerprint when the event or calendar changes', () => {
-  const event = events.build(base, preferences);
-  const moved = events.build({...base, startTimestamp: start + 3600000}, preferences);
-  assert.equal(events.fingerprint('a', event), events.fingerprint('a', events.build(base, preferences)));
+  const event = build(base);
+  const moved = build({...base, startTimestamp: start + 3600000});
+  assert.equal(events.fingerprint('a', event), events.fingerprint('a', build(base)));
   assert.notEqual(events.fingerprint('a', event), events.fingerprint('a', moved));
   assert.notEqual(events.fingerprint('a', event), events.fingerprint('b', event));
 });
@@ -91,7 +105,7 @@ test('renders the issue description as compact HTML and the link as location', (
     '## Steps', '', '- [x] Review draft', '- [ ] Publish <page>', '', '* plain item', '* second item', '',
     '| A | B |', '|---|---|', '| 1 | 2 |', '', '```', 'code & line', '```'
   ].join('\n');
-  const event = events.build({...base, description}, preferences);
+  const event = build({...base, description});
   assert.equal(event.location, base.url);
   assert.equal(event.description, [
     '<b>Goal</b><br>Publish the <b>new</b> terms, see <a href="https://example.com/draft">draft</a>.',
@@ -102,20 +116,20 @@ test('renders the issue description as compact HTML and the link as location', (
 });
 
 test('leaves the description empty without issue description and cuts long ones', () => {
-  assert.equal(events.build(base, preferences).description, '');
-  const long = events.build({...base, description: 'some words\n\n'.repeat(2000)}, preferences).description;
+  assert.equal(build(base).description, '');
+  const long = build({...base, description: 'some words\n\n'.repeat(2000)}).description;
   assert.ok(long.length <= 7520);
   assert.ok(long.endsWith('some words<br><br>\u2026'));
-  const cut = events.build({...base, description: '## A\n\n' + 'x'.repeat(7480) + '\n\n## B\n\ntail'}, preferences).description;
+  const cut = build({...base, description: '## A\n\n' + 'x'.repeat(7480) + '\n\n## B\n\ntail'}).description;
   assert.ok(cut.endsWith('x<br><br>\u2026'));
-  const single = events.build({...base, description: 'long **word** '.repeat(900)}, preferences).description;
+  const single = build({...base, description: 'long **word** '.repeat(900)}).description;
   assert.ok(single.length <= 7501);
   assert.ok(single.endsWith('\u2026'));
 });
 
 test('changes the fingerprint when the description changes', () => {
-  const first = events.build({...base, description: 'one'}, preferences);
-  const second = events.build({...base, description: 'two'}, preferences);
+  const first = build({...base, description: 'one'});
+  const second = build({...base, description: 'two'});
   assert.notEqual(events.fingerprint('a', first), events.fingerprint('a', second));
   assert.ok(events.fingerprint('a', first).length < 24);
 });

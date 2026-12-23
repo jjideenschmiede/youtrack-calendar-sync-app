@@ -1,12 +1,17 @@
-const entities = require('@jetbrains/youtrack-scripting-api/entities');
-const common = require('./common');
-const engine = require('./engine');
-const planning = require('./planning');
-const i18n = require('./i18n');
+import * as entities from '@jetbrains/youtrack-scripting-api/entities';
+import type {Issue, User} from '@jetbrains/youtrack-scripting-api/entities';
+import * as common from './common';
+import type {GlobalContext, Handler} from './common';
+import * as engine from './engine';
+import * as planning from './planning';
+import * as i18n from './i18n';
+import type {Language} from './i18n';
+import type {AccountStatus, CalendarInfo, ResyncPlan, SyncResult} from './model';
+import type {Provider} from './providers';
 
 const MAX_ISSUES_PER_RUN = 10;
 
-function statusResult(ctx, lang, calendars) {
+function statusResult(ctx: GlobalContext, lang: Language, calendars: CalendarInfo[] | null): AccountStatus {
   const result = common.accountStatus(ctx.currentUser, lang, ctx.settings);
   if (calendars) {
     result.calendars = calendars;
@@ -14,16 +19,16 @@ function statusResult(ctx, lang, calendars) {
   return result;
 }
 
-function connectedProvider(ctx) {
+function connectedProvider(ctx: GlobalContext): Provider {
   const connection = common.readAccount(common.requireUser(ctx.currentUser));
   if (!connection) {
-    i18n.fail('notConnected');
+    return i18n.fail('notConnected');
   }
   return connection.provider;
 }
 
-function plannedIssues(user) {
-  const plan = {issues: [], projects: []};
+function plannedIssues(user: User): ResyncPlan {
+  const plan: ResyncPlan = {issues: [], projects: []};
   entities.Project.findByExtensionProperties({calendarSyncActive: true}).forEach((project) => {
     plan.projects.push(project.key);
     plan.issues = plan.issues.concat(planning.projectIssues(project, user, planning.MAX_PLANNED_ISSUES - plan.issues.length));
@@ -31,7 +36,7 @@ function plannedIssues(user) {
   return plan;
 }
 
-function findIssue(id, user) {
+function findIssue(id: unknown, user: User): Issue | null {
   try {
     const issue = typeof id === 'string' ? entities.Issue.findById(id) : null;
     return issue && issue.isVisibleTo(user) ? issue : null;
@@ -40,13 +45,13 @@ function findIssue(id, user) {
   }
 }
 
-function runSync(ctx, ids) {
+function runSync(ctx: GlobalContext, ids: unknown): SyncResult {
   const user = common.requireUser(ctx.currentUser);
   if (!Array.isArray(ids) || ids.length > MAX_ISSUES_PER_RUN) {
-    i18n.fail('tooManyIssues', {max: MAX_ISSUES_PER_RUN});
+    return i18n.fail('tooManyIssues', {max: MAX_ISSUES_PER_RUN});
   }
-  const result = {synced: 0, failed: 0};
-  ids.forEach((id) => {
+  const result: SyncResult = {synced: 0, failed: 0};
+  ids.forEach((id: unknown) => {
     const issue = findIssue(id, user);
     if (!issue) {
       return;
@@ -59,7 +64,7 @@ function runSync(ctx, ids) {
   return result;
 }
 
-exports.httpHandler = {
+export const httpHandler: Handler<GlobalContext> = {
   endpoints: [
     {
       scope: 'global',

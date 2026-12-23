@@ -1,6 +1,9 @@
 import type {HostAPI} from '../../../@types/globals';
 import {lang, t} from './i18n';
-import type {AccountStatus, CalendarInfo, FieldMapping, OAuthAuthorization, OAuthGrant, Preferences, ProjectConfig, SyncResult} from './types';
+import type {
+  AccountStatus, CalendarInfo, FieldMapping, OAuthAuthorization, OAuthGrant, Preferences, ProjectConfig, ProjectPlan, ResyncPlan,
+  SyncResult
+} from './types';
 
 type Result<T> = T & {error?: string};
 type Params = {method?: string; query?: Record<string, string>; body?: unknown; scope?: boolean};
@@ -32,7 +35,7 @@ const PROJECT_BATCH = 5;
 async function projectIssues(host: HostAPI, projectId: string): Promise<string[]> {
   try {
     const path = `admin/projects/${projectId}/extensionEndpoints/${APP_NAME}/project/plan`;
-    const response = await host.fetchYouTrack<Result<{issues?: string[]}>>(path, {query: {lang}});
+    const response = await host.fetchYouTrack<Result<Partial<ProjectPlan>>>(path, {query: {lang}});
     return response && Array.isArray(response.issues) ? response.issues : [];
   } catch {
     return [];
@@ -72,7 +75,7 @@ export function createApi(host: HostAPI) {
     createCalendar: (name: string) => post<{calendar: CalendarInfo}>(host, 'account/calendars/create', {name}),
     savePreferences: (preferences: Preferences) => post<AccountStatus>(host, 'account/preferences', preferences),
     planResync: async () => {
-      const known = await post<{issues: string[]; projects?: string[]}>(host, 'account/resync/plan');
+      const known = await post<ResyncPlan>(host, 'account/resync/plan');
       const discovered = known.issues.length < MAX_ISSUES
         ? await attachedProjectIssues(host, known.projects ?? [], MAX_ISSUES - known.issues.length)
         : [];

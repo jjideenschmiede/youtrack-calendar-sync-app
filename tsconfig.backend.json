@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2019",
+    "lib": ["ES2019"],
+    "module": "Node16",
+    "moduleResolution": "Node16",
+    "esModuleInterop": false,
+    "types": ["@jetbrains/youtrack-workflow-types/scripting-api"],
+    "rootDir": "src/backend",
+    "outDir": "dist",
+    "removeComments": true,
+    "noEmitOnError": true,
+    "newLine": "lf",
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src/backend"]
+}

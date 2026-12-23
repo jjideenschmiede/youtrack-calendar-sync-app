@@ -3,7 +3,7 @@
   "name": "calendar-sync",
   "title": "Calendar Sync",
   "description": "Syncs YouTrack issues to the personal calendar of their assignee: every user connects their own Google Calendar, picks the target calendar and decides whether issues appear as all-day events or as time blocks based on start time and estimation.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "vendor": {
     "name": "J&J Ideenschmiede GmbH",
     "url": "https://jj-ideenschmiede.de",

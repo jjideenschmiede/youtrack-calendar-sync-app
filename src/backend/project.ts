@@ -1,7 +1,9 @@
-const common = require('./common');
-const planning = require('./planning');
+import * as common from './common';
+import type {Handler, ProjectContext} from './common';
+import type {ProjectConfig, ProjectPlan} from './model';
+import * as planning from './planning';
 
-function config(ctx) {
+function config(ctx: ProjectContext): ProjectConfig {
   const project = common.readMapping(ctx.project);
   return {
     fields: project.fields,
@@ -12,12 +14,12 @@ function config(ctx) {
   };
 }
 
-function plan(ctx) {
+function plan(ctx: ProjectContext): ProjectPlan {
   const user = common.requireUser(ctx.currentUser);
   return {issues: planning.projectIssues(ctx.project, user, planning.MAX_PLANNED_ISSUES)};
 }
 
-exports.httpHandler = {
+export const httpHandler: Handler<ProjectContext> = {
   endpoints: [
     {
       scope: 'project',

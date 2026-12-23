@@ -116,9 +116,18 @@ Disconnecting the calendar or switching the sync off stops the sync. Events that
 ## Development
 
 > [!NOTE]
-> You need to have Node.js and npm installed to install, build, and pack the app.
+> You need Node.js 22.18 or newer and npm to install, build, and pack the app.
 
-You can clone this repository and build the app locally. Make sure you have Node.js and npm installed. Install the dependencies and build the app using:
+The app is written in TypeScript throughout:
+
+| Path | Content |
+|---|---|
+| `src/backend` | HTTP handlers, workflow rules and the sync engine, typed with `@jetbrains/youtrack-workflow-types`. `tsc` compiles them to the CommonJS scripts that YouTrack runs. |
+| `src/backend/model.ts` | Types of the API between backend and widgets, used by both sides. |
+| `src/widgets` | React widgets for the profile and the project settings. |
+| `test` | Unit tests that run against the compiled backend. |
+
+You can clone this repository and build the app locally. Install the dependencies and build the app using:
 
 ```bash
 npm install
@@ -130,7 +139,7 @@ After that, you can run the following command to build the app:
 npm run build
 ```
 
-`npm run build` type-checks the widgets, bundles them into `dist` and validates the app package. The unit tests for the events and the sync run with:
+`npm run build` type-checks the widgets, the backend and the tests, bundles the widgets and compiles the backend into `dist`, and validates the app package. The unit tests for the events and the sync run with:
 
 ```bash
 npm test

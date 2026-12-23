@@ -48,7 +48,7 @@ jobs:
         run: |
           sh .gitlab/ci/release-notes.sh | sed 's#/-/compare/#/compare/#' > release-notes.md
           cat release-notes.md
-          node .gitlab/ci/change-notes.mjs release-notes.md dist/manifest.json
+          node .gitlab/ci/change-notes.ts release-notes.md dist/manifest.json
 
       - name: Pack YouTrack App
         run: npm run pack
