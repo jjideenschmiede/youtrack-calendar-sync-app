@@ -95,7 +95,7 @@ test('creates a time block in the calendar of the assignee', () => {
   const target = issue({Start: START, Estimation: period(90), Assignee: jane});
   const result = sync(target);
 
-  assert.deepEqual(result, {synced: 1, failed: 0});
+  assert.deepEqual(result, {synced: 1, failed: 0, limited: 0});
   assert.equal(exchange.requests.length, 1);
   assert.equal(exchange.requests[0].method, 'POST');
   assert.equal(exchange.requests[0].url, 'https://www.googleapis.com/calendar/v3/calendars/calendar-jane/events');
@@ -151,7 +151,7 @@ test('removes the event when the start date is cleared', () => {
 
 test('ignores assignees without a connected calendar', () => {
   const target = issue({Start: START, Estimation: period(90), Assignee: user('jane', false)});
-  assert.deepEqual(sync(target), {synced: 0, failed: 0});
+  assert.deepEqual(sync(target), {synced: 0, failed: 0, limited: 0});
   assert.equal(exchange.requests.length, 0);
 });
 
@@ -159,7 +159,7 @@ test('updates instead of inserting when the event id is already taken', () => {
   const jane = user('jane');
   const target = issue({Start: START, Estimation: period(90), Assignee: jane});
   exchange.responses.push({code: 409, body: {error: {message: 'duplicate'}}});
-  assert.deepEqual(sync(target), {synced: 1, failed: 0});
+  assert.deepEqual(sync(target), {synced: 1, failed: 0, limited: 0});
   assert.deepEqual(methods(), ['POST', 'PUT']);
 });
 
@@ -170,7 +170,7 @@ test('creates a new event when the known one was deleted in the calendar', () =>
   const first = events(target).jane.eventId;
   target.summary = 'Write the final concept';
   exchange.responses.push({code: 404, body: {error: {message: 'Not Found'}}});
-  assert.deepEqual(sync(target), {synced: 1, failed: 0});
+  assert.deepEqual(sync(target), {synced: 1, failed: 0, limited: 0});
   const second = events(target).jane.eventId;
   assert.deepEqual(methods(), ['POST', 'PUT', 'POST']);
   assert.notEqual(second, first);
@@ -197,7 +197,7 @@ test('keeps the state and asks for a reconnect when the authorization was revoke
   jane.extensionProperties.calendarSyncCredentials = JSON.stringify({accessToken: 'old', refreshToken: 'refresh-jane', expiresAt: 0});
   exchange.responses.push({code: 400, body: {error: 'invalid_grant'}});
   const target = issue({Start: START, Estimation: period(90), Assignee: jane});
-  assert.deepEqual(sync(target), {synced: 0, failed: 1});
+  assert.deepEqual(sync(target), {synced: 0, failed: 1, limited: 0});
   assert.equal(parsed(jane.extensionProperties.calendarSyncAccount).needsReconnect, true);
 });
 
@@ -205,8 +205,17 @@ test('stops calling the calendar until the user reconnects', () => {
   const jane = user('jane');
   jane.extensionProperties.calendarSyncAccount = JSON.stringify({provider: 'google', name: 'jane@example.com', needsReconnect: true});
   const target = issue({Start: START, Estimation: period(90), Assignee: jane});
-  assert.deepEqual(sync(target), {synced: 0, failed: 1});
+  assert.deepEqual(sync(target), {synced: 0, failed: 1, limited: 0});
   assert.equal(exchange.requests.length, 0);
+});
+
+test('reports a rate limit of the calendar separately so the issue can be tried again', () => {
+  const jane = user('jane');
+  const target = issue({Start: START, Estimation: period(90), Assignee: jane});
+  exchange.responses.push({code: 403, body: {error: {message: 'Rate Limit Exceeded', errors: [{reason: 'rateLimitExceeded'}]}}});
+  assert.deepEqual(sync(target), {synced: 0, failed: 0, limited: 1});
+  assert.equal(target.extensionProperties.calendarSyncEvents, null);
+  assert.deepEqual(sync(target), {synced: 1, failed: 0, limited: 0});
 });
 
 test('removes the events of a deleted issue', () => {
@@ -332,24 +341,131 @@ test('requests a limited number of summaries per issue and day', () => {
   assert.ok(sent(exchange.requests.length - 1).description.startsWith('<b>Goal</b>'));
 });
 
-test('plans the issues of a project for the current user', () => {
-  const found: {key: string; query: string; login: string}[] = [];
-  const planning = load('planning', {
+function loadPlanning(found: FakeIssue[], searches: {key: string; query: string; login: string}[] = []) {
+  return load('planning', {
     '@jetbrains/youtrack-scripting-api/http': {Connection},
+    '@jetbrains/youtrack-scripting-api/entities': {User: {findByLogin: (login: string) => users[login] || null}},
+    '@jetbrains/youtrack-scripting-api/date-time': {format: () => '2026-12-22'},
     '@jetbrains/youtrack-scripting-api/search': {
       search: (project: Project, query: string, searcher: User) => {
-        found.push({key: project.key, query, login: searcher.login});
-        return [{id: 'DEMO-1'}, {id: 'DEMO-2'}, {id: 'DEMO-3'}];
+        searches.push({key: project.key, query, login: searcher.login});
+        return found;
       }
     },
     console: quiet
   });
-  const project = issue({}).project;
-  const jane = entity<User>({login: 'jane'});
-  assert.deepEqual(planning.projectIssues(entity<Project>(project), jane, 2), ['DEMO-1', 'DEMO-2']);
-  assert.deepEqual(found, [{key: 'DEMO', query: 'Assignee: {jane} #Unresolved has: {Start}', login: 'jane'}]);
-  assert.deepEqual(planning.projectIssues(entity<Project>({...project, isArchived: true}), jane, 2), []);
-  assert.deepEqual(planning.projectIssues(entity<Project>({...project, fields: []}), jane, 2), []);
+}
+
+function planned(id: string, assignee: FakeUser): FakeIssue {
+  return {...issue({Start: START, Estimation: period(90), Assignee: assignee}), id};
+}
+
+test('plans the issues of a project for the current user', () => {
+  const jane = user('jane');
+  const found = [planned('DEMO-1', jane), planned('DEMO-2', jane), planned('DEMO-3', jane)];
+  const searches: {key: string; query: string; login: string}[] = [];
+  const planning = loadPlanning(found, searches);
+  const project = found[0].project;
+  const later = Date.now() + 60000;
+  assert.deepEqual(planning.projectIssues(SETTINGS, entity<Project>(project), entity<User>(jane), 2, later), {issues: ['DEMO-1', 'DEMO-2'], current: 0});
+  assert.deepEqual(searches, [{key: 'DEMO', query: 'Assignee: {jane} #Unresolved has: {Start}', login: 'jane'}]);
+  assert.deepEqual(planning.projectIssues(SETTINGS, entity<Project>({...project, isArchived: true}), entity<User>(jane), 2, later), {issues: [], current: 0});
+  assert.deepEqual(planning.projectIssues(SETTINGS, entity<Project>({...project, fields: []}), entity<User>(jane), 2, later), {issues: [], current: 0});
+});
+
+test('leaves issues out of the plan whose event is already up to date', () => {
+  const jane = user('jane');
+  const found = [planned('DEMO-1', jane), planned('DEMO-2', jane), planned('DEMO-3', jane)];
+  sync(found[0]);
+  sync(found[1]);
+  found[1].summary = 'Changed afterwards';
+  exchange.requests = [];
+  const planning = loadPlanning(found);
+  const project = entity<Project>(found[0].project);
+
+  const plan = planning.projectIssues(SETTINGS, project, entity<User>(jane), 10, Date.now() + 60000);
+  assert.deepEqual(plan, {issues: ['DEMO-2', 'DEMO-3'], current: 1});
+  assert.equal(exchange.requests.length, 0);
+
+  const unchecked = planning.projectIssues(SETTINGS, project, entity<User>(jane), 10, Date.now() - 1);
+  assert.deepEqual(unchecked, {issues: ['DEMO-1', 'DEMO-2', 'DEMO-3'], current: 0});
+});
+
+test('plans an issue again when the calendar or the preferences of the user change', () => {
+  const jane = user('jane');
+  const target = planned('DEMO-1', jane);
+  sync(target);
+  const subject = engine();
+  const project = loadCommon().readMapping(entity<Project>(target.project));
+  const upToDate = () => subject.isUpToDate(SETTINGS, entity<Issue>(target), project, entity<User>(jane));
+  assert.equal(upToDate(), true);
+
+  const preferences = parsed(jane.extensionProperties.calendarSyncPreferences);
+  jane.extensionProperties.calendarSyncPreferences = JSON.stringify({...preferences, timeBlocks: false});
+  assert.equal(upToDate(), false);
+  jane.extensionProperties.calendarSyncPreferences = JSON.stringify({...preferences, calendarId: 'other'});
+  assert.equal(upToDate(), false);
+  jane.extensionProperties.calendarSyncPreferences = JSON.stringify({...preferences, enabled: false});
+  assert.equal(upToDate(), false);
+  jane.extensionProperties.calendarSyncPreferences = JSON.stringify(preferences);
+  assert.equal(upToDate(), true);
+  assert.equal(exchange.requests.length, 1);
+});
+
+test('keeps the previous summary after a change and renews it with the delayed sync', () => {
+  const jane = user('jane');
+  const target = issue({Start: START, Estimation: period(90), Assignee: jane});
+  target.description = LONG;
+  const settings = {...SETTINGS, aiProvider: 'Anthropic', aiApiKey: 'key'};
+  const summary = (text: string) => ({code: 200, body: {stop_reason: 'end_turn', content: [{type: 'text', text}]}});
+  const subject = engine();
+  const project = loadCommon().readMapping(entity<Project>(target.project));
+  const run = (mode: 'defer' | 'request') => subject.syncIssue(settings, entity<Issue>(target), null, mode);
+  const upToDate = () => subject.isUpToDate(settings, entity<Issue>(target), project, entity<User>(jane));
+
+  exchange.responses.push(summary('First'));
+  run('defer');
+  assert.deepEqual(exchange.requests.map((request) => request.url.includes('anthropic')), [true, false]);
+  assert.equal(upToDate(), true);
+
+  target.description = LONG + ' One more step.';
+  run('defer');
+  run('defer');
+  assert.equal(exchange.requests.length, 2);
+  assert.equal(upToDate(), false);
+
+  exchange.responses.push(summary('Second'));
+  run('request');
+  assert.equal(exchange.requests.length, 4);
+  assert.ok(exchange.requests[2].url.includes('anthropic'));
+  assert.equal(exchange.requests[3].method, 'PUT');
+  assert.equal(sent(3).description, 'Second');
+  assert.equal(upToDate(), true);
+
+  run('request');
+  assert.equal(exchange.requests.length, 4);
+});
+
+test('saves preferences without listing the calendars when the calendar stays the same', () => {
+  const jane = user('jane');
+  const common = loadCommon();
+  const calendars = {code: 200, body: {items: [{id: 'calendar-jane', summary: 'Work', accessRole: 'owner'}, {id: 'other', summary: 'Other', accessRole: 'owner'}]}};
+
+  exchange.responses.push(calendars);
+  common.savePreferences(SETTINGS, entity<User>(jane), {enabled: true, calendarId: 'calendar-jane', timeBlocks: true, resolved: 'mark'});
+  assert.equal(exchange.requests.length, 1);
+  assert.equal(parsed(jane.extensionProperties.calendarSyncPreferences).calendarName, 'Work');
+
+  common.savePreferences(SETTINGS, entity<User>(jane), {enabled: true, calendarId: 'calendar-jane', timeBlocks: false, resolved: 'keep'});
+  assert.equal(exchange.requests.length, 1);
+  assert.deepEqual(parsed(jane.extensionProperties.calendarSyncPreferences), {
+    enabled: true, calendarId: 'calendar-jane', calendarName: 'Work', timeBlocks: false, resolved: 'keep'
+  });
+
+  exchange.responses.push(calendars);
+  common.savePreferences(SETTINGS, entity<User>(jane), {enabled: true, calendarId: 'other', timeBlocks: false, resolved: 'keep'});
+  assert.equal(exchange.requests.length, 2);
+  assert.equal(parsed(jane.extensionProperties.calendarSyncPreferences).calendarName, 'Other');
 });
 
 test('renews a token that would expire during a long run', () => {

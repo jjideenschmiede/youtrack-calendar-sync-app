@@ -30,37 +30,56 @@ function post<T>(host: HostAPI, path: string, body: unknown = {}, scope = false)
 const APP_NAME = 'calendar-sync';
 const MAX_ISSUES = 500;
 const MAX_PROJECTS = 1000;
-const PROJECT_BATCH = 5;
+const PROJECT_BATCH = 10;
 
-async function projectIssues(host: HostAPI, projectId: string): Promise<string[]> {
+const NO_PLAN: ProjectPlan = {issues: [], current: 0};
+
+async function projectPlan(host: HostAPI, projectId: string): Promise<ProjectPlan> {
   try {
     const path = `admin/projects/${projectId}/extensionEndpoints/${APP_NAME}/project/plan`;
     const response = await host.fetchYouTrack<Result<Partial<ProjectPlan>>>(path, {query: {lang}});
-    return response && Array.isArray(response.issues) ? response.issues : [];
+    return response && Array.isArray(response.issues)
+      ? {issues: response.issues, current: Number(response.current) || 0}
+      : NO_PLAN;
   } catch {
-    return [];
+    return NO_PLAN;
   }
 }
 
 type ProjectEntry = {id: string; shortName?: string; archived?: boolean};
 
-async function attachedProjectIssues(host: HostAPI, known: string[], limit: number): Promise<string[]> {
+async function attachedProjectPlans(host: HostAPI, known: string[], limit: number): Promise<ProjectPlan> {
+  const plan: ProjectPlan = {issues: [], current: 0};
   let projects: ProjectEntry[];
   try {
     projects = await host.fetchYouTrack<ProjectEntry[]>('admin/projects', {
       query: {fields: 'id,shortName,archived', $top: String(MAX_PROJECTS)}
     });
   } catch {
-    return [];
+    return plan;
   }
   const active = (Array.isArray(projects) ? projects : [])
     .filter(project => project.id && !project.archived && known.indexOf(project.shortName ?? '') === -1);
-  let issues: string[] = [];
-  for (let index = 0; index < active.length && issues.length < limit; index += PROJECT_BATCH) {
-    const batch = await Promise.all(active.slice(index, index + PROJECT_BATCH).map(project => projectIssues(host, project.id)));
-    issues = issues.concat(...batch);
+  for (let index = 0; index < active.length && plan.issues.length < limit; index += PROJECT_BATCH) {
+    const batch = await Promise.all(active.slice(index, index + PROJECT_BATCH).map(project => projectPlan(host, project.id)));
+    batch.forEach(found => {
+      plan.issues = plan.issues.concat(found.issues);
+      plan.current += found.current;
+    });
   }
-  return issues;
+  return plan;
+}
+
+function projectLeaders(issues: string[], marked: string[]): string[] {
+  const seen = new Set(marked);
+  return issues.filter(id => {
+    const key = id.slice(0, id.lastIndexOf('-'));
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
 }
 
 export function createApi(host: HostAPI) {
@@ -77,9 +96,14 @@ export function createApi(host: HostAPI) {
     planResync: async () => {
       const known = await post<ResyncPlan>(host, 'account/resync/plan');
       const discovered = known.issues.length < MAX_ISSUES
-        ? await attachedProjectIssues(host, known.projects ?? [], MAX_ISSUES - known.issues.length)
-        : [];
-      return {issues: Array.from(new Set(known.issues.concat(discovered))).slice(0, MAX_ISSUES)};
+        ? await attachedProjectPlans(host, known.projects ?? [], MAX_ISSUES - known.issues.length)
+        : NO_PLAN;
+      const issues = Array.from(new Set(known.issues.concat(discovered.issues))).slice(0, MAX_ISSUES);
+      return {
+        issues,
+        leaders: projectLeaders(issues, known.projects ?? []),
+        current: (Number(known.current) || 0) + discovered.current
+      };
     },
     runResync: (issues: string[]) => post<SyncResult>(host, 'account/resync/run', {issues}),
 

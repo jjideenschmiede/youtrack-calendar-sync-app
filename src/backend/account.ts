@@ -6,7 +6,7 @@ import * as engine from './engine';
 import * as planning from './planning';
 import * as i18n from './i18n';
 import type {Language} from './i18n';
-import type {AccountStatus, CalendarInfo, ResyncPlan, SyncResult} from './model';
+import type {AccountStatus, CalendarInfo, ResyncPlan, Settings, SyncResult} from './model';
 import type {Provider} from './providers';
 
 const MAX_ISSUES_PER_RUN = 10;
@@ -27,11 +27,14 @@ function connectedProvider(ctx: GlobalContext): Provider {
   return connection.provider;
 }
 
-function plannedIssues(user: User): ResyncPlan {
-  const plan: ResyncPlan = {issues: [], projects: []};
+function plannedIssues(settings: Settings, user: User): ResyncPlan {
+  const plan: ResyncPlan = {issues: [], projects: [], current: 0};
+  const deadline = planning.checkDeadline();
   entities.Project.findByExtensionProperties({calendarSyncActive: true}).forEach((project) => {
+    const planned = planning.projectIssues(settings, project, user, planning.MAX_PLANNED_ISSUES - plan.issues.length, deadline);
     plan.projects.push(project.key);
-    plan.issues = plan.issues.concat(planning.projectIssues(project, user, planning.MAX_PLANNED_ISSUES - plan.issues.length));
+    plan.issues = plan.issues.concat(planned.issues);
+    plan.current += planned.current;
   });
   return plan;
 }
@@ -50,7 +53,7 @@ function runSync(ctx: GlobalContext, ids: unknown): SyncResult {
   if (!Array.isArray(ids) || ids.length > MAX_ISSUES_PER_RUN) {
     return i18n.fail('tooManyIssues', {max: MAX_ISSUES_PER_RUN});
   }
-  const result: SyncResult = {synced: 0, failed: 0};
+  const result: SyncResult = {synced: 0, failed: 0, limited: 0};
   ids.forEach((id: unknown) => {
     const issue = findIssue(id, user);
     if (!issue) {
@@ -60,6 +63,7 @@ function runSync(ctx: GlobalContext, ids: unknown): SyncResult {
     const outcome = engine.syncIssue(ctx.settings, issue, user.login);
     result.synced += outcome.synced;
     result.failed += outcome.failed;
+    result.limited += outcome.limited;
   });
   return result;
 }
@@ -147,7 +151,7 @@ export const httpHandler: Handler<GlobalContext> = {
       handle: (ctx) => {
         common.respond(ctx, () => {
           common.prepareLongRun(ctx.settings, ctx.currentUser, connectedProvider(ctx));
-          return plannedIssues(ctx.currentUser);
+          return plannedIssues(ctx.settings, ctx.currentUser);
         });
       }
     },

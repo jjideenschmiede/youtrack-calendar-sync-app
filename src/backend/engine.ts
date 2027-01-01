@@ -19,6 +19,7 @@ const STATUS_GONE = 410;
 const DATE_FORMAT = 'yyyy-MM-dd';
 const SUMMARY_RETRY_DELAY = 10 * 60 * 1000;
 const MAX_SUMMARIES_PER_DAY = 20;
+const RATE_LIMIT_ERROR = 'providerRateLimit';
 const VISIBILITY_PROPERTIES = ['permittedGroups', 'permittedUsers'];
 
 interface PeriodValue {
@@ -55,7 +56,33 @@ interface EventTarget {
   known: boolean;
 }
 
+interface SummaryState {
+  hash: string;
+  day: string;
+  count: number;
+  description: string;
+  text: string | null;
+  stale: string | null;
+  due: boolean;
+}
+
+interface ActiveCalendar {
+  user: User;
+  provider: Provider;
+  preferences: Preferences;
+  calendarId: string;
+}
+
+interface SyncTarget {
+  provider: Provider;
+  calendarId: string;
+  event: CalendarEvent;
+  hash: string;
+}
+
 type SummaryReader = () => string | null;
+
+export type SummaryMode = 'request' | 'defer';
 
 function fieldValue(issue: Issue, name: string | null): unknown {
   if (!name) {
@@ -120,26 +147,39 @@ function assignees(issue: Issue, mapping: FieldMapping): Record<string, User> {
   return users;
 }
 
-function readSummary(settings: Settings, issue: Issue): string | null {
-  if (!summaries.isConfigured(settings) || !summaries.isWorthSummarizing(issue.description)) {
+function summaryState(settings: Settings, issue: Issue): SummaryState | null {
+  const description = issue.description;
+  if (!summaries.isConfigured(settings) || !summaries.isWorthSummarizing(description)) {
     return null;
   }
-  const hash = summaries.fingerprint(settings, issue.summary, issue.description);
+  const hash = summaries.fingerprint(settings, issue.summary, description);
   const cached = parseJson<SummaryCache>(issue.extensionProperties.calendarSyncSummary);
-  if (cached && cached.hash === hash && cached.text) {
-    return cached.text;
-  }
-  if (cached && cached.hash === hash && typeof cached.failedAt === 'number' && Date.now() - cached.failedAt < SUMMARY_RETRY_DELAY) {
-    return null;
-  }
   const day = events.utcDate(Date.now());
   const count = cached && cached.day === day ? Number(cached.count) || 0 : 0;
-  if (count >= MAX_SUMMARIES_PER_DAY) {
-    return null;
+  const state = {hash: hash, day: day, count: count, description: description};
+  const current = !!cached && cached.hash === hash;
+  if (cached && current && cached.text) {
+    return Object.assign(state, {text: cached.text, stale: null, due: false});
   }
-  const usage: SummaryCache = {hash: hash, day: day, count: count + 1};
+  const waiting = !!cached && current && typeof cached.failedAt === 'number' && Date.now() - cached.failedAt < SUMMARY_RETRY_DELAY;
+  return Object.assign(state, {
+    text: null,
+    stale: cached && cached.text ? cached.text : null,
+    due: !waiting && count < MAX_SUMMARIES_PER_DAY
+  });
+}
+
+function readSummary(settings: Settings, issue: Issue, mode: SummaryMode): string | null {
+  const state = summaryState(settings, issue);
+  if (!state || !state.due) {
+    return state ? state.text : null;
+  }
+  if (mode === 'defer' && state.stale) {
+    return state.stale;
+  }
+  const usage: SummaryCache = {hash: state.hash, day: state.day, count: state.count + 1};
   try {
-    const text = summaries.summarize(settings, issue.summary, issue.description);
+    const text = summaries.summarize(settings, issue.summary, state.description);
     issue.extensionProperties.calendarSyncSummary = JSON.stringify(Object.assign(usage, {text: text}));
     return text;
   } catch (e) {
@@ -149,22 +189,22 @@ function readSummary(settings: Settings, issue: Issue): string | null {
   }
 }
 
-function summaryReader(settings: Settings, issue: Issue): SummaryReader {
+function summaryReader(settings: Settings, issue: Issue, mode: SummaryMode): SummaryReader {
   const state: {loaded: boolean; text: string | null} = {loaded: false, text: null};
   return () => {
     if (!state.loaded) {
       state.loaded = true;
-      state.text = readSummary(settings, issue);
+      state.text = readSummary(settings, issue, mode);
     }
     return state.text;
   };
 }
 
-function wantedEvent(issue: Issue, user: User, project: ProjectMapping, preferences: Preferences, summary: SummaryReader): CalendarEvent | null {
+function eventInput(issue: Issue, user: User, project: ProjectMapping): EventInput {
   const start = fieldValue(issue, project.mapping.start);
   const end = fieldValue(issue, project.mapping.end);
   const startType = fieldTypeOf(project, project.mapping.start);
-  const input: EventInput = {
+  return {
     issueId: issue.id,
     summary: issue.summary,
     description: issue.description,
@@ -177,6 +217,9 @@ function wantedEvent(issue: Issue, user: User, project: ProjectMapping, preferen
     endDate: localDate(end, fieldTypeOf(project, project.mapping.end), user),
     estimateMinutes: periodMinutes(fieldValue(issue, project.mapping.estimation))
   };
+}
+
+function wantedEvent(input: EventInput, preferences: Preferences, summary: SummaryReader): CalendarEvent | null {
   if (!events.isWanted(input, preferences)) {
     return null;
   }
@@ -211,34 +254,74 @@ function upsertEvent(settings: Settings, user: User, provider: Provider, target:
   return target.freshId;
 }
 
+function activeCalendar(issue: Issue, user: User | null, isAssignee: boolean): ActiveCalendar | null {
+  const connection = user ? common.readAccount(user) : null;
+  const preferences = user ? common.readPreferences(user) : null;
+  const calendarId = preferences && preferences.enabled ? preferences.calendarId : null;
+  if (!user || !connection || !preferences || !isAssignee || !calendarId || !issue.isVisibleTo(user)) {
+    return null;
+  }
+  return {user: user, provider: connection.provider, preferences: preferences, calendarId: calendarId};
+}
+
+function wantedTarget(issue: Issue, project: ProjectMapping, user: User | null, isAssignee: boolean, summary: SummaryReader): SyncTarget | null {
+  const active = activeCalendar(issue, user, isAssignee);
+  const event = active ? wantedEvent(eventInput(issue, active.user, project), active.preferences, summary) : null;
+  return active && event
+    ? {provider: active.provider, calendarId: active.calendarId, event: event, hash: events.fingerprint(active.calendarId, event)}
+    : null;
+}
+
+function matchingEntry(existing: EventEntry | null, target: SyncTarget | null): EventEntry | null {
+  return existing && target && existing.provider === target.provider.id && existing.calendarId === target.calendarId ? existing : null;
+}
+
 function syncUser(
   settings: Settings, issue: Issue, project: ProjectMapping, user: User | null, isAssignee: boolean,
   existing: EventEntry | null, summary: SummaryReader
 ): EventEntry | null {
-  const connection = user ? common.readAccount(user) : null;
-  const preferences = user ? common.readPreferences(user) : null;
-  const calendarId = preferences && preferences.enabled ? preferences.calendarId : null;
-  const active = !!user && !!connection && isAssignee && !!calendarId && issue.isVisibleTo(user);
-  const event = active && user && preferences ? wantedEvent(issue, user, project, preferences, summary) : null;
-  const known = existing && event && connection && existing.provider === connection.provider.id &&
-    existing.calendarId === calendarId ? existing : null;
+  const target = wantedTarget(issue, project, user, isAssignee, summary);
+  const known = matchingEntry(existing, target);
   if (existing && !known && user) {
     deleteEvent(settings, user, existing);
   }
-  if (!event || !user || !connection || !calendarId) {
+  if (!target || !user) {
     return null;
   }
-  const hash = events.fingerprint(calendarId, event);
-  if (known && known.hash === hash) {
+  if (known && known.hash === target.hash) {
     return known;
   }
-  const eventId = upsertEvent(settings, user, connection.provider, {
-    calendarId: calendarId,
+  const eventId = upsertEvent(settings, user, target.provider, {
+    calendarId: target.calendarId,
     eventId: known ? known.eventId : events.eventId(issue.id, user.login),
     freshId: events.freshEventId(issue.id, user.login),
     known: !!known
-  }, event);
-  return {provider: connection.provider.id, calendarId: calendarId, eventId: eventId, hash: hash};
+  }, target.event);
+  return {provider: target.provider.id, calendarId: target.calendarId, eventId: eventId, hash: target.hash};
+}
+
+export function isUpToDate(settings: Settings, issue: Issue, project: ProjectMapping, user: User): boolean {
+  const state = parseJson<Record<string, EventEntry>>(issue.extensionProperties.calendarSyncEvents) || {};
+  const existing = state[user.login] || null;
+  const isAssignee = issue.isReported && user.login in assignees(issue, project.mapping);
+  if (!existing) {
+    const active = activeCalendar(issue, user, isAssignee);
+    return !active || !events.isWanted(eventInput(issue, user, project), active.preferences);
+  }
+  const pending = {due: false};
+  const target = wantedTarget(issue, project, user, isAssignee, () => {
+    const summary = summaryState(settings, issue);
+    pending.due = !!summary && summary.due;
+    return summary ? summary.text : null;
+  });
+  if (pending.due) {
+    return false;
+  }
+  if (!target) {
+    return !existing;
+  }
+  const known = matchingEntry(existing, target);
+  return !!known && known.hash === target.hash;
 }
 
 function findUser(login: string): User | null {
@@ -249,14 +332,14 @@ function findUser(login: string): User | null {
   }
 }
 
-export function syncIssue(settings: Settings, issue: Issue, onlyLogin: string | null): SyncResult {
+export function syncIssue(settings: Settings, issue: Issue, onlyLogin: string | null, mode: SummaryMode = 'request'): SyncResult {
   const project = common.readMapping(issue.project);
   const stored = issue.extensionProperties.calendarSyncEvents || null;
   const state = parseJson<Record<string, EventEntry>>(stored) || {};
   const targets = issue.isReported ? assignees(issue, project.mapping) : {};
   const logins = Object.keys(state).concat(Object.keys(targets).filter((login) => !(login in state)));
-  const summary = summaryReader(settings, issue);
-  const result: SyncResult = {synced: 0, failed: 0};
+  const summary = summaryReader(settings, issue, mode);
+  const result: SyncResult = {synced: 0, failed: 0, limited: 0};
   logins.filter((login) => !onlyLogin || login === onlyLogin).forEach((login) => {
     const user = targets[login] || findUser(login);
     try {
@@ -268,7 +351,11 @@ export function syncIssue(settings: Settings, issue: Issue, onlyLogin: string | 
         delete state[login];
       }
     } catch (e) {
-      result.failed++;
+      if (i18n.errorDetails(e).i18nKey === RATE_LIMIT_ERROR) {
+        result.limited++;
+      } else {
+        result.failed++;
+      }
       console.warn(common.LOG_PREFIX + 'syncing ' + issue.id + ' for ' + login + ' failed: ' + i18n.errorMessage('en', e));
     }
   });

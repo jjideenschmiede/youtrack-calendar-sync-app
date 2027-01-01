@@ -34,7 +34,7 @@ The app creates a calendar event for every issue that has a start date and keeps
 - Changes to the summary, dates, estimation, assignee and resolution are synced a few seconds after the issue changes
 - Reassigned issues move to the calendar of the new assignee, deleted issues and issues without a start date are removed from the calendar
 - Resolved issues stay unchanged, are marked as done or are removed, as each user prefers
-- "Sync now" transfers all unresolved issues that are already assigned to you
+- "Sync now" transfers all unresolved issues that are already assigned to you and skips those whose event is already up to date
 - Field mapping per project with automatic detection of the start, end, estimation and assignee fields
 - Every event carries the issue description with headings, lists and checklists and links back to its issue
 - Optional AI summaries of long issue descriptions with Anthropic or OpenAI, configured by the administrator
@@ -85,7 +85,7 @@ Without this, every event carries the full issue description. With a provider an
 | Summary length | `Short` (about 400 characters), `Medium` (about 900, the default) or `Detailed` (about 1,800) |
 | Additional instructions | Up to 1,000 characters added to the instructions for the summary, for example "List only the open steps" |
 
-The title and the first 20,000 characters of the description of an issue are sent to the selected provider, and the usage is billed to the account of the API key. A summary is requested only when the title or the description changes, or after the provider, the model, the length or the additional instructions were changed. If the provider cannot be reached, the event keeps the full description, the log of the app names the status and error code of the provider and the app asks again after ten minutes at the earliest. Per issue, at most 20 summaries are requested per day; further changes on that day show the full description.
+The title and the first 20,000 characters of the description of an issue are sent to the selected provider, and the usage is billed to the account of the API key. A summary is requested only when the title or the description changes, or after the provider, the model, the length or the additional instructions were changed. When an issue that already has a summary changes, the event keeps the previous summary at first and gets the new one about two minutes after the last change, so that several edits in a row lead to one request. If the provider cannot be reached, the event keeps the full description, the log of the app names the status and error code of the provider and the app asks again after ten minutes at the earliest. Per issue, at most 20 summaries are requested per day; further changes on that day show the full description.
 
 ### Fields (project administrators)
 

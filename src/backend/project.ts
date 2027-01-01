@@ -16,7 +16,7 @@ function config(ctx: ProjectContext): ProjectConfig {
 
 function plan(ctx: ProjectContext): ProjectPlan {
   const user = common.requireUser(ctx.currentUser);
-  return {issues: planning.projectIssues(ctx.project, user, planning.MAX_PLANNED_ISSUES)};
+  return planning.projectIssues(ctx.settings, ctx.project, user, planning.MAX_PLANNED_ISSUES, planning.checkDeadline());
 }
 
 export const httpHandler: Handler<ProjectContext> = {

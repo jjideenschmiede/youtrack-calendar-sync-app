@@ -14,7 +14,7 @@ export const rule = entities.Issue.onChange({
   asyncFunctions: {
     syncIssue: (ctx) => {
       if (ctx.issue) {
-        engine.syncIssue(ctx.settings || {}, ctx.issue, null);
+        engine.syncIssue(ctx.settings || {}, ctx.issue, null, 'defer');
       }
     }
   },
