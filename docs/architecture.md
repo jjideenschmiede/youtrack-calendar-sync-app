@@ -11,7 +11,7 @@ Every user connects their own calendar. An issue with several assignees therefor
 The whole backend runs inside YouTrack as an app: workflow rules and HTTP handlers in `src/backend`, compiled to CommonJS. There is no server of our own and no background job. All HTTP calls to Google and to the AI provider are synchronous calls from the YouTrack scripting runtime.
 
 ```text
-issue changes ──> sync.ts (onChange rule) ──┐
+issue changes ──> sync.ts, summary.ts ──────┐
 issue removed ──> removal.ts ───────────────┤
 "Sync now" ─────> account.ts (HTTP) ────────┴──> engine.ts ──> events.ts     builds the event (pure)
                                                      │
@@ -26,6 +26,7 @@ issue removed ──> removal.ts ───────────────�
 | File | Responsibility |
 |---|---|
 | `sync.ts` | Workflow rule that reacts to issue changes and schedules the sync. |
+| `summary.ts` | Workflow rule that schedules the renewal of the AI summary after the changes of an issue have settled. |
 | `removal.ts` | Workflow rule that removes the events of a deleted issue. |
 | `engine.ts` | Decides per issue and assignee whether an event is created, updated, moved or deleted, and keeps the link between issue and event. |
 | `events.ts` | Turns the values of an issue into a provider-neutral event. Uses no YouTrack API, which is why it can be unit-tested directly. |
@@ -56,7 +57,11 @@ All state is stored in extension properties in YouTrack, declared in `entity-ext
 
 `sync.ts` reacts to changes of reported issues that can affect the event: summary, description, project, resolution, visibility and the mapped fields. Other changes do not start a sync.
 
-The rule itself only schedules an asynchronous function five seconds later, keyed by the issue, so that several changes in quick succession lead to one sync. Not verified: that YouTrack really merges calls with the same key was not checked against an instance.
+The rule itself only schedules an asynchronous function five seconds later with the issue as deduplication key. A newer call with the same key replaces the pending one and starts the delay again, so several changes in quick succession lead to one sync (YouTrack Developer Portal, "Asynchronous Functions", checked on 2026-12-31).
+
+With an AI provider configured and a description long enough for a summary, a second rule in `summary.ts` schedules a call two minutes later under its own key. The first call never replaces a summary that already exists, the second one does. See [AI summaries](#ai-summaries).
+
+The second call lives in its own rule because YouTrack allows only one `invokeAsync` call per execution of a rule action; a second one fails with "Only one async call per function is allowed" and the change of the issue is rejected (seen on YouTrack 2026.3 on 2027-01-01, not mentioned in the Developer Portal).
 
 A change of the visibility is a trigger because an event is only written for an assignee who can see the issue. Without it, an issue that was hidden from its assignee would keep its event.
 
@@ -68,16 +73,24 @@ Once an issue is removed, its extension properties are gone. `removal.ts` theref
 
 "Sync now" transfers the unresolved issues with a start date that are assigned to the current user. It is driven by the browser in small requests, because one handler call in YouTrack has a time limit:
 
-1. `POST account/resync/plan` renews the access token if it would expire within 20 minutes and returns the issues of all projects marked with `calendarSyncActive`.
+1. `POST account/resync/plan` renews the access token if it would expire within 20 minutes and returns the issues of all projects marked with `calendarSyncActive` that need a sync, plus the number of issues that are already up to date.
 2. The widget then asks every other project the user can see for its planned issues at `project/plan`. That endpoint only answers where the app is attached. This finds projects whose mapping was never saved and in which no issue has changed since the app was attached.
-3. The widget syncs the issues with three parallel workers, one issue per request to `account/resync/run`, and at most 500 issues in total.
+3. The widget syncs the returned issues in parallel, one issue per request to `account/resync/run`, and at most 500 issues in total.
+
+The plan leaves out every issue whose event is already up to date. `engine.isUpToDate` builds the event the same way the sync does and compares its fingerprint with the stored one, without calling the calendar or the AI provider. An issue counts as changed when the fingerprint differs, the user chose another calendar, an event is missing or superfluous, or a summary is due. When nothing changed, "Sync now" therefore ends after the plan instead of sending one request per issue. The check has a budget of five seconds per plan; issues that are reached after that are planned without the check, as before.
 
 Reasons for this shape:
 
 - One issue per request, so that a slow AI summary cannot push a request over the time limit.
+- The number of parallel requests adapts (`src/widgets/common/resync.ts`). A run starts with six, adds one for every quick answer up to twenty, and goes back to six when an answer takes more than three times as long as the fastest one so far. This keeps the load on a slow YouTrack server at the starting level and uses a fast one fully.
+- Google allows 600 requests per minute for one user of a Cloud project, counted in a sliding window, and answers `403` or `429` beyond that ([Calendar API quotas](https://developers.google.com/workspace/calendar/api/guides/quotas), checked on 2026-12-31). In practice Google throttles the creation of events much earlier: in a measurement on 2027-01-01 against a real Google account, about 100 inserts within 30 seconds went through with three parallel requests, and the following ones were rejected as too many requests. Over a whole run about three new events per second were created. `account/resync/run` therefore reports a rate limit separately from other failures. The widget then halves the parallel requests and tries the issue again up to four times, waiting 2, 4, 8 and 16 seconds.
+- This limit of Google, not the app, decides how long a first sync takes. In the measurement the run of 250 new events took 82 seconds and finished without a failed issue, with 120 requests that had to be repeated. The version before, three parallel requests without a retry, reported 153 of 261 issues as failed in its first run and needed five runs for all events. More parallel requests do not make a first sync faster.
+- The first issue of every project that is not marked as active yet is synced before the others, because each of these requests marks the project and parallel requests would write to the same project at the same time.
+- The starting number, the maximum and the threshold for slow answers were chosen from a simulation. The measurement on a local YouTrack instance confirmed that the run completes, but not that these values are the best ones: Google's limit was reached before the maximum mattered. Not verified: the behaviour on a slow or remote YouTrack server.
 - The token is renewed before the run, so that the parallel requests do not all renew it at the same time.
 - `project/plan` is a `GET` and must not write. YouTrack rejects a `GET` handler that changes data, so the project is marked as active when one of its issues is synced, not when it is planned.
 - `account/resync/run` only syncs the event of the current user and leaves the entries of other assignees untouched.
+- The widget still asks every project that is not marked as active, one request per project, ten at a time. There is no way to list the projects an app is attached to, so these requests cannot be replaced by one.
 
 ## Sync of one issue
 
@@ -123,7 +136,7 @@ What the Google provider sets on every event:
 - Events of resolved issues that the user wants marked get a check mark in the title and a grey colour.
 - The issue ID is stored in the private extended properties of the event.
 
-Only calendars the user may write to are offered as a target.
+Only calendars the user may write to are offered as a target. The profile shows the stored name of the target calendar and loads the list from the provider only when the user opens the selection. Saving the preferences checks the calendar at the provider only when another calendar was chosen.
 
 ## Authorization
 
@@ -146,7 +159,14 @@ Tokens are handled in `common.call`:
 
 ## AI summaries
 
-The summary is requested at most once per sync of an issue and reused for all its assignees. It is cached on the issue with a fingerprint of the provider, model, length, additional instructions, title and description, so a new summary is only requested when one of these changes. The limits are described in the README: descriptions from 600 characters, a retry after ten minutes at the earliest, and at most 20 requests per issue and day. Whenever no summary is available, the event carries the full description; a failed summary never stops the sync.
+The summary is requested at most once per sync of an issue and reused for all its assignees. It is cached on the issue with a fingerprint of the provider, model, length, additional instructions, title and description, so a new summary is only requested when one of these changes.
+
+`engine.syncIssue` takes a mode for the summary:
+
+- `defer`, used by the sync five seconds after a change: if a summary of an older version exists, the event keeps it and nothing is requested. Without an older summary, the summary is requested right away.
+- `request`, used by the call two minutes after the last change and by "Sync now": a summary that is due is requested.
+
+This turns a series of edits, for example ticking several checkboxes in the description, into one request to the AI provider and one update of the event instead of one of each per edit. If the delayed call is lost, the next change or "Sync now" requests the summary, because the plan treats an issue with a due summary as changed. The limits are described in the README: descriptions from 600 characters, a retry after ten minutes at the earliest, and at most 20 requests per issue and day. Whenever no summary is available, the event carries the full description; a failed summary never stops the sync.
 
 ## Tests
 

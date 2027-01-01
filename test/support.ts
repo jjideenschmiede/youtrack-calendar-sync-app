@@ -9,6 +9,9 @@ interface Modules {
   engine: typeof import('../src/backend/engine.ts');
   events: typeof import('../src/backend/events.ts');
   planning: typeof import('../src/backend/planning.ts');
+  removal: {rule: unknown};
+  summary: {rule: unknown};
+  sync: {rule: unknown};
 }
 
 export type Stubs = Record<string, unknown>;

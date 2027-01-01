@@ -10,6 +10,7 @@ const DATE_LENGTH = 10;
 const DESCRIPTION_LIMIT = 7500;
 const ELLIPSIS = '\u2026';
 const SAFE_LINK = /^(https?:\/\/|mailto:)/i;
+const MARKUP = /[<>&"[*_~`]/;
 const OPEN_TASK = '\u23F3 ';
 const DONE_TASK = '\u2705 ';
 const BULLET = '\u2022 ';
@@ -77,6 +78,11 @@ interface RowBlock {
 
 type RenderedBlock = TextBlock | BlankBlock;
 
+interface Rendered {
+  html: string;
+  lengths: number[];
+}
+
 export function utcDate(timestamp: number): string {
   return new Date(timestamp).toISOString().slice(0, DATE_LENGTH);
 }
@@ -101,6 +107,9 @@ function escapeHtml(text: string): string {
 }
 
 function inline(text: string): string {
+  if (!MARKUP.test(text)) {
+    return text.trim();
+  }
   return escapeHtml(text.replace(/<[^>]+>/g, ''))
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_match: string, label: string, url: string) => (SAFE_LINK.test(url) ? '<a href="' + url + '">' + label + '</a>' : label))
@@ -180,22 +189,24 @@ function blocks(markdown: string): RenderedBlock[] {
   return result;
 }
 
-function render(parts: RenderedBlock[]): string {
+function render(parts: RenderedBlock[]): Rendered {
+  const lengths = [0];
   let html = '';
   let previous: string | null = null;
   let pendingBlank = false;
   parts.forEach((part) => {
     if (part.type === 'blank') {
       pendingBlank = previous !== null;
-      return;
+    } else {
+      const wide = pendingBlank && previous !== 'heading';
+      const lineBreak = wide ? '<br><br>' : '<br>';
+      html += (previous === null ? '' : lineBreak) + part.html;
+      previous = part.type;
+      pendingBlank = false;
     }
-    const wide = pendingBlank && previous !== 'heading';
-    const lineBreak = wide ? '<br><br>' : '<br>';
-    html += (previous === null ? '' : lineBreak) + part.html;
-    previous = part.type;
-    pendingBlank = false;
+    lengths.push(html.length);
   });
-  return html;
+  return {html: html, lengths: lengths};
 }
 
 export function describe(markdown: string | null | undefined): string {
@@ -203,30 +214,23 @@ export function describe(markdown: string | null | undefined): string {
     return '';
   }
   const parts = blocks(markdown);
-  const html = render(parts);
+  const rendered = render(parts);
+  const html = rendered.html;
   if (html.length <= DESCRIPTION_LIMIT) {
     return html;
   }
   const cuts = parts.map((_part, index) => index + 1)
     .filter((count) => count < parts.length && (count === 1 || parts[count - 1].type === 'text'));
-  let shortened = cuts.length > 0 ? render(parts.slice(0, cuts[0])) : html;
-  let low = 1;
-  let high = cuts.length - 1;
-  while (low <= high && shortened.length <= DESCRIPTION_LIMIT) {
-    const middle = Math.floor((low + high) / 2);
-    const candidate = render(parts.slice(0, cuts[middle]));
-    if (candidate.length <= DESCRIPTION_LIMIT) {
-      shortened = candidate;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  if (shortened.length > DESCRIPTION_LIMIT) {
-    const plain = shortened.replace(/<br>/g, ' ').replace(/<[^>]+>/g, '').slice(0, DESCRIPTION_LIMIT);
+  if (cuts.length === 0 || rendered.lengths[cuts[0]] > DESCRIPTION_LIMIT) {
+    const first = cuts.length > 0 ? html.slice(0, rendered.lengths[cuts[0]]) : html;
+    const plain = first.replace(/<br>/g, ' ').replace(/<[^>]+>/g, '').slice(0, DESCRIPTION_LIMIT);
     return plain.slice(0, Math.max(plain.lastIndexOf(' '), 1)) + ELLIPSIS;
   }
-  return shortened + '<br><br>' + ELLIPSIS;
+  let index = cuts.length - 1;
+  while (rendered.lengths[cuts[index]] > DESCRIPTION_LIMIT) {
+    index--;
+  }
+  return html.slice(0, rendered.lengths[cuts[index]]) + '<br><br>' + ELLIPSIS;
 }
 
 export function isWanted(input: EventInput, preferences: EventPreferences): input is ScheduledInput {

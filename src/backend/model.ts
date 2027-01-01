@@ -78,15 +78,18 @@ export interface OAuthGrant {
 export interface SyncResult {
   synced: number;
   failed: number;
+  limited: number;
 }
 
 export interface ResyncPlan {
   issues: string[];
   projects: string[];
+  current: number;
 }
 
 export interface ProjectPlan {
   issues: string[];
+  current: number;
 }
 
 export interface ProjectField {

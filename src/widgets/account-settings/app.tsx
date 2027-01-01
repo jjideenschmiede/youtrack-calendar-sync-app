@@ -13,6 +13,7 @@ import {submitOnEnter} from '../common/keyboard';
 import {callbackUrl, isOAuthAvailable} from '../common/oauth';
 import {useOAuthConnect} from '../common/oauth-connect';
 import type {OAuthFlow} from '../common/oauth-connect';
+import {runQueue} from '../common/resync';
 import {Row} from '../common/row';
 import type {Account, AccountStatus, CalendarInfo, Preferences, ProviderInfo, ResolvedMode} from '../common/types';
 import {t} from '../common/i18n';
@@ -21,7 +22,6 @@ import type {MessageKey} from '../common/i18n';
 const host = await YTApp.register();
 const isOwnProfile = !YTApp.entity || !YTApp.me || YTApp.entity.id === YTApp.me.id;
 
-const RESYNC_WORKERS = 3;
 
 interface Item<T extends string = string> {
   key: T;
@@ -241,18 +241,20 @@ const ConnectedAccount: React.FC<{
 
 const CalendarPicker: React.FC<{
   api: Api;
-  calendars: CalendarInfo[] | null;
+  calendars: CalendarInfo[];
+  loading: boolean;
   selectedId: string | null;
   canCreate: boolean;
   disabled: boolean;
+  onOpen: () => void;
   onSelect: (id: string | null) => void;
   onCreated: (calendar: CalendarInfo) => void;
-}> = ({api, calendars, selectedId, canCreate, disabled, onSelect, onCreated}) => {
+}> = ({api, calendars, loading, selectedId, canCreate, disabled, onOpen, onSelect, onCreated}) => {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState(t('calendarDefaultName'));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const items = useMemo(() => (calendars ?? []).map(calendarItem), [calendars]);
+  const items = useMemo(() => calendars.map(calendarItem), [calendars]);
   const selected = items.find(item => item.key === selectedId) ?? null;
 
   const create = async () => {
@@ -281,9 +283,10 @@ const CalendarPicker: React.FC<{
             data={items}
             selected={selected}
             label={t('calendarSelect')}
-            loading={!calendars}
-            disabled={disabled || !calendars}
+            loading={loading}
+            disabled={disabled}
             filter
+            onOpen={onOpen}
             onSelect={item => onSelect(item ? item.key : null)}
             size={Select.Size.M}
           />
@@ -324,26 +327,20 @@ function useResync(api: Api) {
     running.current = true;
     setProgress({done: 0, total: 0});
     try {
-      const {issues} = await api.planResync();
-      let synced = 0;
-      let failed = 0;
-      let next = 0;
+      const {issues, leaders, current} = await api.planResync();
       let done = 0;
       setProgress({done, total: issues.length});
-      const work = async () => {
-        while (next < issues.length) {
-          const issue = issues[next++];
-          const result = await api.runResync([issue]);
-          synced += result.synced;
-          failed += result.failed;
-          setProgress({done: ++done, total: issues.length});
-        }
-      };
-      await Promise.all(Array.from({length: Math.min(RESYNC_WORKERS, issues.length)}, work));
+      const advance = () => setProgress({done: ++done, total: issues.length});
+      const first = await runQueue(leaders, id => api.runResync([id]), advance);
+      const rest = await runQueue(issues.filter(id => leaders.indexOf(id) === -1), id => api.runResync([id]), advance);
+      const synced = first.synced + rest.synced;
+      const failed = first.failed + rest.failed;
       if (issues.length === 0) {
-        host.alert(t('syncNothing'));
+        host.alert(current > 0 ? t('syncUpToDate', {count: current}) : t('syncNothing'));
+      } else if (failed > 0) {
+        host.alert(t('syncDoneWithErrors', {count: synced, failed}));
       } else {
-        host.alert(failed > 0 ? t('syncDoneWithErrors', {count: synced, failed}) : t('syncDone', {count: synced}));
+        host.alert(current > 0 ? t('syncDoneWithCurrent', {count: synced, current}) : t('syncDone', {count: synced}));
       }
     } catch (e) {
       host.alert(message(e, 'syncFailed'));
@@ -365,6 +362,8 @@ const SyncSettings: React.FC<{
 }> = ({api, preferences, initialCalendars, canCreate, onSaved}) => {
   const [draft, setDraft] = useState<Preferences>(preferences);
   const [calendars, setCalendars] = useState<CalendarInfo[] | null>(initialCalendars);
+  const [created, setCreated] = useState<CalendarInfo[]>([]);
+  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const resync = useResync(api);
@@ -373,17 +372,24 @@ const SyncSettings: React.FC<{
     setDraft(preferences);
   }, [preferences]);
 
-  useEffect(() => {
-    if (initialCalendars) {
+  const loadCalendars = useCallback(() => {
+    if (calendars || loading) {
       return;
     }
+    setLoading(true);
     api.getCalendars()
       .then(result => setCalendars(result.calendars))
-      .catch(e => {
-        setCalendars([]);
-        setError(message(e, 'calendarsLoadFailed'));
-      });
-  }, [api, initialCalendars]);
+      .catch(e => setError(message(e, 'calendarsLoadFailed')))
+      .finally(() => setLoading(false));
+  }, [api, calendars, loading]);
+
+  const shown = useMemo(() => {
+    const stored = preferences.calendarId
+      ? [{id: preferences.calendarId, name: preferences.calendarName ?? preferences.calendarId, primary: false}]
+      : [];
+    const listed = calendars ?? stored;
+    return listed.concat(created.filter(calendar => !listed.some(item => item.id === calendar.id)));
+  }, [calendars, created, preferences.calendarId, preferences.calendarName]);
 
   const busy = saving || !!resync.progress;
   const changed = draft.enabled !== preferences.enabled || draft.calendarId !== preferences.calendarId ||
@@ -415,13 +421,15 @@ const SyncSettings: React.FC<{
       <div className="settings-grid">
         <CalendarPicker
           api={api}
-          calendars={calendars}
+          calendars={shown}
+          loading={loading}
           selectedId={draft.calendarId}
           canCreate={canCreate}
           disabled={busy}
+          onOpen={loadCalendars}
           onSelect={calendarId => setDraft(current => ({...current, calendarId}))}
           onCreated={calendar => {
-            setCalendars(current => [...(current ?? []), calendar]);
+            setCreated(current => [...current, calendar]);
             setDraft(current => ({...current, calendarId: calendar.id}));
           }}
         />

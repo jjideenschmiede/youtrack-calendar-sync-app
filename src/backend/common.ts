@@ -351,8 +351,11 @@ export function savePreferences(settings: Settings, user: User, body: JsonRecord
   if (enabled && !calendarId) {
     i18n.fail('calendarRequired');
   }
+  const stored = readPreferences(user);
   let calendarName: string | null = null;
-  if (calendarId) {
+  if (calendarId && calendarId === stored.calendarId && stored.calendarName) {
+    calendarName = stored.calendarName;
+  } else if (calendarId) {
     const calendar = listCalendars(settings, user, connection.provider).find((item) => item.id === calendarId);
     if (!calendar) {
       i18n.fail('calendarNotFound');
